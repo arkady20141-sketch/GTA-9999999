@@ -150,4 +150,23 @@ public class CoreLogicTest {
         CheatConsole.Result r = CheatConsole.execute("iddqd", engine);
         assertFalse(r.ok);
     }
+
+    @Test
+    public void cameraModesAndOrbitWrapProperly() {
+        GameEngine engine = new GameEngine();
+        assertEquals(0, engine.cameraMode);
+        assertEquals("3D", engine.getCameraModeLabel());
+        engine.cycleCameraMode();
+        assertEquals(1, engine.cameraMode);
+        assertEquals("БЛИЗ", engine.getCameraModeLabel());
+        engine.cycleCameraMode();
+        assertEquals(2, engine.cameraMode);
+        assertEquals("ОГЛ", engine.getCameraModeLabel());
+        engine.cycleCameraMode();
+        assertEquals(0, engine.cameraMode);
+
+        engine.orbitCamera(10f);
+        assertTrue("camYaw must stay within [-PI, PI]",
+                engine.camYaw >= -Math.PI && engine.camYaw <= Math.PI);
+    }
 }

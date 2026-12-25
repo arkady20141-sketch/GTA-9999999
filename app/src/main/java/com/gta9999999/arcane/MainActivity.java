@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -15,27 +16,55 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.gta9999999.arcane.game.CheatConsole;
-import com.gta9999999.arcane.game.GameView;
+import com.gta9999999.arcane.game.GameEngine;
+import com.gta9999999.arcane.gl.GLRenderer3D;
+import com.gta9999999.arcane.ui.HudOverlayView;
 
 /**
- * Fullscreen landscape Android Activity hosting the pure-Java open-world Canvas game
- * and an on-screen Cheat Console modal (supporting "skip", "all", and bonus commands).
+ * Fullscreen landscape Android Activity hosting the real-time OpenGL ES 2.0 3D world
+ * (GLSurfaceView + GLRenderer3D), transparent 2D HUD & touch controls overlay,
+ * and on-screen Cheat Console modal ("skip", "all", "skipall", etc.).
  */
-public class MainActivity extends Activity implements GameView.HostListener {
-    private GameView gameView;
+public class MainActivity extends Activity implements HudOverlayView.HostListener {
+    private GameEngine engine;
+    private GLSurfaceView glView;
+    private HudOverlayView hudView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        gameView = new GameView(this, this);
-        setContentView(gameView);
+
+        engine = new GameEngine();
+
+        glView = new GLSurfaceView(this);
+        glView.setEGLContextClientVersion(2);
+        glView.setPreserveEGLContextOnPause(true);
+
+        GLRenderer3D renderer3D = new GLRenderer3D(engine, () -> {
+            if (hudView != null) {
+                hudView.postInvalidate();
+            }
+        });
+        glView.setRenderer(renderer3D);
+        glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+
+        hudView = new HudOverlayView(this, engine, renderer3D, this);
+
+        FrameLayout container = new FrameLayout(this);
+        container.addView(glView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        container.addView(hudView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        setContentView(container);
         hideSystemBars();
     }
 
@@ -43,15 +72,15 @@ public class MainActivity extends Activity implements GameView.HostListener {
     protected void onResume() {
         super.onResume();
         hideSystemBars();
-        if (gameView != null) {
-            gameView.resume();
+        if (glView != null) {
+            glView.onResume();
         }
     }
 
     @Override
     protected void onPause() {
-        if (gameView != null) {
-            gameView.pause();
+        if (glView != null) {
+            glView.onPause();
         }
         super.onPause();
     }
@@ -117,7 +146,6 @@ public class MainActivity extends Activity implements GameView.HostListener {
         hint.setPadding(0, dp(4), 0, dp(10));
         root.addView(hint);
 
-        // Quick-tap cheat chips for comfortable mobile play
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout chips = new LinearLayout(this);
@@ -212,8 +240,7 @@ public class MainActivity extends Activity implements GameView.HostListener {
         }
 
         execBtn.setOnClickListener(v -> {
-            String cmd = input.getText().toString();
-            runCheatCommand(cmd, output);
+            runCheatCommand(input.getText().toString(), output);
             input.setText("");
         });
         input.setOnEditorActionListener((tv, actionId, event) -> {
@@ -233,8 +260,8 @@ public class MainActivity extends Activity implements GameView.HostListener {
     }
 
     private void runCheatCommand(String raw, TextView output) {
-        gameView.engine.enqueueAction(() -> {
-            CheatConsole.Result res = CheatConsole.execute(raw, gameView.engine);
+        engine.enqueueAction(() -> {
+            CheatConsole.Result res = CheatConsole.execute(raw, engine);
             runOnUiThread(() -> {
                 output.setTextColor(res.ok ? 0xFF34D399 : 0xFFF87171);
                 output.setText(res.message);

@@ -28,12 +28,28 @@ public class GameEngine implements CheatConsole.Actions {
     public String dialogText = "";
     private Runnable dialogCallback;
 
-    // Camera state
+    // Camera state (used by 3D OpenGL ES chase camera & HUD minimap/controls)
     public float camX = 1800f;
     public float camY = 1800f;
+    public float camYaw = -1.57f; // radians in world atan2(dy, dx); default North (-Y)
+    public int cameraMode = 0; // 0 = 3D ЧЕЙЗ, 1 = БЛИЗЬКО, 2 = ОГЛЯД
     public float shakeTimer = 0f;
     public float shakeMagnitude = 0f;
     public float titlePanTime = 0f;
+
+    public void cycleCameraMode() {
+        cameraMode = (cameraMode + 1) % 3;
+        String label = cameraMode == 0 ? "3D ЧЕЙЗ" : (cameraMode == 1 ? "БЛИЗЬКО" : "ОГЛЯД");
+        showToast("Камера: " + label, 0xFF67E8F9);
+    }
+
+    public String getCameraModeLabel() {
+        return cameraMode == 0 ? "3D" : (cameraMode == 1 ? "БЛИЗ" : "ОГЛ");
+    }
+
+    public void orbitCamera(float deltaYaw) {
+        camYaw = wrapAngle(camYaw + deltaYaw);
+    }
 
     // Feedback toast banner
     public String toastMessage = "";
@@ -337,11 +353,12 @@ public class GameEngine implements CheatConsole.Actions {
             noiseAlpha = Math.max(0f, noiseAlpha - dt * 1.15f);
         }
 
-        // Animated live city camera on Title screen
+        // Animated live 3D city drone camera on Title screen
         if (state == GameState.TITLE) {
             titlePanTime += dt;
-            camX = 1800f + (float) Math.cos(titlePanTime * 0.22f) * 320f;
-            camY = 1800f + (float) Math.sin(titlePanTime * 0.16f) * 260f;
+            camYaw = wrapAngle(titlePanTime * 0.22f);
+            camX = 1800f + (float) Math.cos(titlePanTime * 0.22f) * 260f;
+            camY = 1800f + (float) Math.sin(titlePanTime * 0.22f) * 260f;
             updateParticles(dt);
             updateVehicles(dt);
             return;
@@ -363,12 +380,16 @@ public class GameEngine implements CheatConsole.Actions {
         updateContextualTargets();
         updateMissionProgress();
 
-        // Smooth camera follow with speed lookahead
+        // Smooth camera follow with speed lookahead & chase yaw when driving fast
         float targetCamX = player.x;
         float targetCamY = player.y;
         if (player.currentVehicle != null) {
-            targetCamX += player.currentVehicle.vx * 0.26f;
-            targetCamY += player.currentVehicle.vy * 0.26f;
+            targetCamX += player.currentVehicle.vx * 0.22f;
+            targetCamY += player.currentVehicle.vy * 0.22f;
+            if (Math.abs(player.currentVehicle.speed) > 85f) {
+                float diff = wrapAngle(player.currentVehicle.angle - camYaw);
+                camYaw = wrapAngle(camYaw + diff * Math.min(1f, dt * 2.8f));
+            }
         }
         camX += (targetCamX - camX) * Math.min(1f, dt * 6.5f);
         camY += (targetCamY - camY) * Math.min(1f, dt * 6.5f);

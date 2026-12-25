@@ -37,6 +37,7 @@ public class ControlsOverlay {
 
     // Top bar rectangular buttons
     public final RectF cheatBtn = new RectF();
+    public final RectF camBtn = new RectF();
     public final RectF pauseBtn = new RectF();
 
     // Title & GameOver / Dialog buttons
@@ -93,11 +94,12 @@ public class ControlsOverlay {
             powerY[i] = y;
         }
 
-        // Top-right HUD buttons: Cheat Console & Pause
+        // Top-right HUD buttons: Cheat Console, Camera Mode & Pause
         float btnH = 54f * unit;
         float btnY = 18f * unit;
         pauseBtn.set(w - pad - 68f * unit, btnY, w - pad, btnY + btnH);
-        cheatBtn.set(pauseBtn.left - 118f * unit, btnY, pauseBtn.left - 14f * unit, btnY + btnH);
+        camBtn.set(pauseBtn.left - 96f * unit, btnY, pauseBtn.left - 12f * unit, btnY + btnH);
+        cheatBtn.set(camBtn.left - 118f * unit, btnY, camBtn.left - 12f * unit, btnY + btnH);
 
         // Title Start button
         float sbW = 300f * unit;

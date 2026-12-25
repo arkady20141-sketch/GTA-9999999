@@ -1,13 +1,20 @@
-# Arcane Vice (GTA-9999999)
+# Arcane Vice 3D (GTA-9999999)
 
-Android-гра на **чистій Java + Android SDK (`SurfaceView` + `Canvas`)** без важких сторонніх рушіїв у жанрі **Action / Open-World** у фентезі-сетингу.
+Android-гра на **чистій Java + Android SDK (`GLSurfaceView` + OpenGL ES 2.0 + прозорий 2D HUD)** без важких сторонніх рушіїв у жанрі **3D Action / Open-World** у фентезі-сетингу.
 
-## Автоматична збірка APK (GitHub Actions)
+## Автоматична збірка APK та релізів (GitHub Actions)
 
-Кожен `push` у гілку `main`/`master` (або ручний запуск у вкладці **Actions**) запускає workflow [`.github/workflows/build.yml`](.github/workflows/build.yml):
+Кожен `push` у гілку `main`/`master` або тег `v*` запускає workflow [`.github/workflows/build.yml`](.github/workflows/build.yml):
 1. Проганяє юніт-тести (`./gradlew testDebugUnitTest`).
 2. Компілює **`app-debug.apk`** (`./gradlew assembleDebug`).
-3. Прикріплює файл **`app-debug.apk`** в **Artifacts** (архів `app-debug`).
+3. Прикріплює **`app-debug.apk`** в **Artifacts** (`app-debug`) і для тегів `v*` автоматично публікує в **GitHub Releases**.
+
+## Нове у v2.0.0 (справжнє 3D!)
+- **OpenGL ES 2.0 рушій** (`ShaderProgram`, `Mesh`, `GLRenderer3D`) без зовнішніх бібліотек.
+- 3D-хмарочоси зі світними вікнами, магічні вежі зі шпилями, 3D-дерева, фонтан-монумент і портали Крамниць образів, сутінковий туман і освітлення.
+- Деталізовані 3D-автомобілі (4 колеса, фари, стоп-сигнали, мигалки Варти, фіолетовий промінь телекінезу) та 3D-персонажі з анімацією ходьби, короною боса та напівпрозорістю невидимості.
+- **Камера з оглядом 360°** (свайп по вільному екрану) + 3 режими (**`3D`** / **`БЛИЗ`** / **`ОГЛ`**) і camera-relative джойстик.
+- **Проєкція 3D-міток** у `HudOverlayView`: номери авто, `Zzz`, кільця свідків `!` та смужки HP босів.
 
 ## Реалізовані механіки
 
