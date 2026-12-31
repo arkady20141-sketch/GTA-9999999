@@ -1,16 +1,16 @@
 package com.gta9999999.arcane.game;
 
 /**
- * Driveable fantasy-modern vehicle with color, license plate, driver state,
- * telekinesis lift/throw support, and optional company ticker tie-in for stock market shocks.
+ * Driveable vehicle with GTA: San Andreas feel: animated driver door, spinning/steering wheels,
+ * brake lights, color/plate traits, telekinesis lift/throw, and stock market company ticker.
  */
 public class Vehicle {
     public enum Type {
-        SEDAN("Седан", 74f, 38f, 360f, 150f, 130f),
-        COUPE("Маго-купе", 78f, 36f, 470f, 125f, 165f),
-        VAN("Бронефургон", 90f, 44f, 300f, 230f, 110f),
-        POLICE("Патруль Варти", 80f, 38f, 430f, 175f, 155f),
-        HYPER("Гіпер-Aether", 82f, 37f, 540f, 160f, 190f);
+        SEDAN("GREENWOOD", 76f, 38f, 370f, 155f, 140f),
+        COUPE("INFERNUS", 80f, 38f, 485f, 130f, 175f),
+        VAN("ENFORCER", 94f, 46f, 310f, 240f, 118f),
+        POLICE("LSPD CRUISER", 82f, 40f, 440f, 180f, 160f),
+        HYPER("CHEETAH GT", 84f, 39f, 560f, 165f, 200f);
 
         public final String label;
         public final float length;
@@ -35,7 +35,7 @@ public class Vehicle {
     public int bodyColor;
     public int accentColor;
     public String plate;
-    public String companyTicker; // e.g. "AET", "VLT", "ARC", "GLD" — destroying hits stocks!
+    public String companyTicker;
 
     public float x, y;
     public float angle;
@@ -53,6 +53,14 @@ public class Vehicle {
     public float aiTurnTimer;
     public int patrolDir = 1;
     public boolean missionTarget;
+
+    // San Andreas animation & feel states
+    public float doorOpenAngle = 0f;     // 0 (closed) .. 1.18 rad (~68 deg)
+    public float targetDoorAngle = 0f;
+    public float wheelSpinDeg = 0f;
+    public float steerAngle = 0f;        // radians (-0.45..0.45)
+    public boolean braking = false;
+    public float exhaustTimer = 0f;
 
     public boolean telekinesisActive;
     public float telekinesisTimer;
@@ -88,6 +96,28 @@ public class Vehicle {
         return colorName + " [" + plate + "]";
     }
 
+    /**
+     * Computes world (x, y) right outside the left (driver's) door for hijack approach & exit.
+     */
+    public void getDriverDoorWorldPos(float extraOffset, float[] outXY) {
+        float cos = (float) Math.cos(angle);
+        float sin = (float) Math.sin(angle);
+        float sideDist = type.width * 0.5f + extraOffset;
+        // Left side relative to car forward vector (cos, sin) is (sin, -cos) in screen-Y-down coords
+        outXY[0] = x + sin * sideDist + cos * (type.length * 0.06f);
+        outXY[1] = y - cos * sideDist + sin * (type.length * 0.06f);
+    }
+
+    public void updateAnimation(float dt) {
+        float diff = targetDoorAngle - doorOpenAngle;
+        doorOpenAngle += diff * Math.min(1f, dt * 11f);
+        if (Math.abs(targetDoorAngle - doorOpenAngle) < 0.01f) {
+            doorOpenAngle = targetDoorAngle;
+        }
+        wheelSpinDeg = (wheelSpinDeg + speed * dt * 2.8f) % 360f;
+        if (exhaustTimer > 0f) exhaustTimer -= dt;
+    }
+
     public void damage(float amount) {
         if (wrecked) return;
         hp -= amount;
@@ -98,6 +128,7 @@ public class Vehicle {
             driverSleeping = false;
             sirenOn = false;
             speed *= 0.2f;
+            targetDoorAngle = 0.55f; // Wrecked car door hangs slightly ajar
         }
     }
 }

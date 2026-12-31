@@ -81,6 +81,15 @@ public class GameEngine implements CheatConsole.Actions {
     public boolean inOwnedSafeZone = false;
     public float worldTime = 0f;
 
+    // GTA: San Andreas hijack animation & vehicle entry banner state
+    public String vehicleBannerName = "";
+    public String vehicleBannerPlate = "";
+    public float vehicleBannerTimer = 0f;
+    public Vehicle hijackVehicle = null;
+    public float hijackAnimTimer = 0f;
+    public float hijackAnimDuration = 0.72f;
+    public boolean hijackWasStealth = false;
+
     private int nextEntityId = 1;
     private float policeSpawnTimer = 0f;
     private final Random rng = new Random(42);
@@ -428,6 +437,22 @@ public class GameEngine implements CheatConsole.Actions {
 
         if (toastTimer > 0f) toastTimer -= dt;
         if (shakeTimer > 0f) shakeTimer -= dt;
+        if (vehicleBannerTimer > 0f) vehicleBannerTimer -= dt;
+        if (hijackAnimTimer > 0f) {
+            hijackAnimTimer -= dt;
+            if (hijackVehicle != null) {
+                float progress = 1f - Math.max(0f, hijackAnimTimer / hijackAnimDuration);
+                if (progress < 0.65f) {
+                    hijackVehicle.targetDoorAngle = 1.18f;
+                } else {
+                    hijackVehicle.targetDoorAngle = 0f;
+                }
+            }
+            if (hijackAnimTimer <= 0f && hijackVehicle != null) {
+                hijackVehicle.targetDoorAngle = 0f;
+                hijackVehicle = null;
+            }
+        }
         if (noiseAlpha > 0f) {
             noiseRadius += 520f * dt;
             noiseAlpha = Math.max(0f, noiseAlpha - dt * 1.15f);
@@ -494,13 +519,34 @@ public class GameEngine implements CheatConsole.Actions {
                 float desiredAngle = (float) Math.atan2(inputY, inputX);
                 float diff = wrapAngle(desiredAngle - v.angle);
                 float turnRate = 4.6f;
-                v.angle += Math.max(-turnRate * dt, Math.min(turnRate * dt, diff));
+                float turnStep = Math.max(-turnRate * dt, Math.min(turnRate * dt, diff));
+                v.angle += turnStep;
+                v.steerAngle = Math.max(-0.45f, Math.min(0.45f, diff * 0.65f));
+                v.braking = Math.abs(diff) > 1.8f && Math.abs(v.speed) > 90f;
+
                 float boost = player.isSuperSpeed() ? 1.35f : 1.0f;
-                float targetSpeed = v.type.maxSpeed * mag * boost;
+                float targetSpeed = v.type.maxSpeed * mag * boost * (v.braking ? 0.35f : 1.0f);
                 v.speed += (targetSpeed - v.speed) * Math.min(1f, dt * 4.5f);
+
+                // Tire drift smoke when carving hard corners at high speed!
+                if (Math.abs(diff) > 0.48f && Math.abs(v.speed) > 190f && rng.nextFloat() < dt * 16f) {
+                    float cos = (float) Math.cos(v.angle), sin = (float) Math.sin(v.angle);
+                    float bx = v.x - cos * (v.type.length * 0.32f);
+                    float by = v.y - sin * (v.type.length * 0.32f);
+                    spawnParticle(bx, by, -cos * 25f, -sin * 25f, 0.48f, 11f, 0xFFE5E7EB, null, false);
+                }
             } else {
+                v.steerAngle *= 0.85f;
+                v.braking = Math.abs(v.speed) > 65f;
                 v.speed *= (float) Math.pow(0.18, dt);
                 if (Math.abs(v.speed) < 8f) v.speed = 0f;
+            }
+            // Subtle rear exhaust puff while idling/cruising
+            if (v.exhaustTimer <= 0f) {
+                v.exhaustTimer = Math.abs(v.speed) > 120f ? 0.08f : 0.28f;
+                float cos = (float) Math.cos(v.angle), sin = (float) Math.sin(v.angle);
+                spawnParticle(v.x - cos * (v.type.length * 0.48f), v.y - sin * (v.type.length * 0.48f),
+                        -cos * 18f, -sin * 18f, 0.32f, 5.5f, 0xFFD1D5DB, null, false);
             }
             player.x = v.x;
             player.y = v.y;
@@ -558,6 +604,7 @@ public class GameEngine implements CheatConsole.Actions {
 
     private void updateVehicles(float dt) {
         for (Vehicle v : vehicles) {
+            v.updateAnimation(dt);
             if (v.wrecked) {
                 if (!v.wreckageReported) {
                     v.wreckageReported = true;
@@ -1360,32 +1407,58 @@ public class GameEngine implements CheatConsole.Actions {
                 showToast("💤 Тихе викрадення! Водій спить.", 0xFF34D399);
             } else {
                 spawnRing(v.x, v.y, 65f, 0xFF67E8F9);
-                showToast("✦ Магічний злам — авто ваше без шуму!", 0xFF34D399);
+                showToast("✦ Магічний злам — " + v.type.label + " ваш без шуму!", 0xFF34D399);
             }
+            hijackVehicle = v;
+            hijackWasStealth = true;
+            hijackAnimDuration = 0.58f;
+            hijackAnimTimer = hijackAnimDuration;
+            v.doorOpenAngle = 0.95f;
+            v.targetDoorAngle = 0f;
             enterVehicle(v);
             hijacksCount++;
             stealthHijacksCount++;
             checkHijackMission(v, true);
         } else {
+            // Classic GTA: San Andreas driver-door yank & tumble out onto the asphalt!
+            v.getDriverDoorWorldPos(28f, tmpPos);
+            float doorX = tmpPos[0], doorY = tmpPos[1];
             if (v.hasAiDriver) {
                 Npc ejected = new Npc(nextEntityId++, v.isPolice ? Npc.Role.POLICE : Npc.Role.CIVILIAN,
-                        v.x + (float) Math.cos(v.angle + 1.57f) * 44f,
-                        v.y + (float) Math.sin(v.angle + 1.57f) * 44f,
-                        v.isPolice ? 0xFF1D4ED8 : 0xFFF59E0B, 0xFF1F2937, "Водій");
-                ejected.state = v.isPolice ? Npc.State.CHASE_PLAYER : Npc.State.FLEE;
-                ejected.stateTimer = 8f;
+                        doorX, doorY,
+                        v.isPolice ? 0xFF1D4ED8 : 0xFFEA580C, 0xFF1F2937, "Водій");
+                ejected.angle = v.angle + 1.57f;
+                ejected.kneelTimer = 0.95f; // Tumbles onto the street before scrambling up!
+                ejected.hitFlashTimer = 0.25f;
+                // Angry SA drivers sometimes fight back; cops always pursue!
+                boolean fightBack = !v.isPolice && rng.nextFloat() < 0.4f;
+                ejected.state = (v.isPolice || fightBack) ? Npc.State.CHASE_PLAYER : Npc.State.FLEE;
+                ejected.stateTimer = 10f;
+                ejected.lastZoneLabel = v.isPolice ? "СТОЯТИ! LSPD!" : "ЕЙ! МОЯ ТАЧКА!";
+                ejected.lastHitZoneTimer = 1.8f;
                 npcs.add(ejected);
+
+                // Dust puff & scuffle sparks at driver door
+                spawnParticle(doorX, doorY, 0f, -24f, 1.3f, 15f, 0xFFFFD166, v.isPolice ? "LSPD!" : "ЕЙ!", false);
+                spawnBurst(doorX, doorY, 0xFFD6D3D1, 8);
             }
             v.hasAiDriver = false;
             v.driverSleeping = false;
-            triggerScreenShake(0.18f, 6f);
+            v.doorOpenAngle = 1.18f; // Door flies wide open!
+            v.targetDoorAngle = 1.18f;
+            hijackVehicle = v;
+            hijackWasStealth = false;
+            hijackAnimDuration = 0.78f;
+            hijackAnimTimer = hijackAnimDuration;
+
+            triggerScreenShake(0.22f, 7.5f);
             emitNoise(v.x, v.y, 480f);
-            spawnBurst(v.x, v.y, 0xFFFF6B35, 10);
+            spawnBurst(v.x, v.y, 0xFFFF9F1C, 9);
             enterVehicle(v);
             hijacksCount++;
             boolean seen = alertWitnessesNear(v.x, v.y, 480f, v.isPolice ? 2 : 1, "Гучне викрадення авто");
-            if (seen) showToast("🚨 Гучне викрадення! Запам'ятали [" + v.plate + "] і ваш образ!", 0xFFEF4444);
-            else showToast("⚠ Гучне викрадення! Свідків поряд не було.", 0xFFFBBF24);
+            if (seen) showToast("🚨 Угон " + v.type.label + "! Запам'ятали [" + v.plate + "] і образ!", 0xFFEF4444);
+            else showToast("⚠ Угон " + v.type.label + "! Свідків поряд не було.", 0xFFFBBF24);
             checkHijackMission(v, false);
         }
     }
@@ -1414,19 +1487,25 @@ public class GameEngine implements CheatConsole.Actions {
         player.y = v.y;
         player.airborne = false;
         player.z = 0f;
+        // Classic GTA: San Andreas vehicle name banner in bottom-right
+        vehicleBannerName = v.type.label;
+        vehicleBannerPlate = v.colorName + " • " + v.plate;
+        vehicleBannerTimer = 2.8f;
     }
 
     public void exitVehicle() {
         Vehicle v = player.currentVehicle;
         if (v == null) return;
         v.playerDriven = false;
-        float exitAngle = v.angle - 1.57f;
-        tmpPos[0] = v.x + (float) Math.cos(exitAngle) * 52f;
-        tmpPos[1] = v.y + (float) Math.sin(exitAngle) * 52f;
+        v.braking = false;
+        v.doorOpenAngle = 1.12f; // Door swings open as CJ/hero steps out
+        v.targetDoorAngle = 0f;
+        v.getDriverDoorWorldPos(30f, tmpPos);
         world.resolveCircleCollision(tmpPos, player.radius);
         player.x = tmpPos[0];
         player.y = tmpPos[1];
         player.currentVehicle = null;
+        vehicleBannerTimer = 0f;
         showToast("Ви вийшли з " + v.type.label + " [" + v.plate + "]", 0xFFE2E8F0);
     }
 

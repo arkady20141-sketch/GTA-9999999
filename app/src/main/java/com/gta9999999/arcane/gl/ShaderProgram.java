@@ -4,8 +4,9 @@ import android.opengl.GLES20;
 import android.util.Log;
 
 /**
- * Minimal GLSL ES 2.0 shader wrapper with directional sunlight, hemisphere ambient light,
- * emissive glow support, and atmospheric horizon fog.
+ * GLSL ES 2.0 shader tuned for GTA: San Andreas Golden-Hour (Los Santos sunset) atmosphere:
+ * warm golden directional sun, sunlit sky/sand hemisphere ambient, glossy specular car sheen,
+ * emissive headlights/lamps/neons, and warm peach-amber horizon heat haze fog.
  */
 public class ShaderProgram {
     private static final String TAG = "ShaderProgram";
@@ -28,6 +29,7 @@ public class ShaderProgram {
             "precision mediump float;\n" +
             "uniform vec4 uColor;\n" +
             "uniform float uEmissive;\n" +
+            "uniform float uSpecular;\n" +
             "uniform vec3 uLightDir;\n" +
             "uniform vec3 uCamPos;\n" +
             "uniform vec3 uFogColor;\n" +
@@ -37,19 +39,24 @@ public class ShaderProgram {
             "varying vec3 vWorldPos;\n" +
             "void main() {\n" +
             "    vec3 n = normalize(vNormal);\n" +
-            "    float ndl = max(dot(n, normalize(uLightDir)), 0.0);\n" +
-            "    // Hemisphere ambient: cool arcane sky above, warm dark bounce below\n" +
+            "    vec3 l = normalize(uLightDir);\n" +
+            "    float ndl = max(dot(n, l), 0.0);\n" +
+            "    // Classic San Andreas hemisphere ambient: warm sandy bounce below, golden-blue sky above\n" +
             "    float hemi = n.y * 0.5 + 0.5;\n" +
-            "    vec3 ambient = mix(vec3(0.18, 0.16, 0.28), vec3(0.46, 0.52, 0.72), hemi);\n" +
-            "    vec3 sun = vec3(1.0, 0.94, 0.84) * ndl * 0.65;\n" +
-            "    // Rim glow for crisp silhouette separation at night\n" +
+            "    vec3 ambient = mix(vec3(0.30, 0.22, 0.18), vec3(0.56, 0.50, 0.44), hemi);\n" +
+            "    // Low golden-hour California sun\n" +
+            "    vec3 sun = vec3(1.12, 0.88, 0.58) * ndl * 0.72;\n" +
             "    vec3 viewDir = normalize(uCamPos - vWorldPos);\n" +
-            "    float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.22;\n" +
-            "    vec3 lit = uColor.rgb * (ambient + sun) + vec3(0.35, 0.55, 0.95) * rim * (1.0 - uEmissive);\n" +
-            "    vec3 finalCol = mix(lit, uColor.rgb * 1.15, clamp(uEmissive, 0.0, 1.0));\n" +
+            "    vec3 halfVec = normalize(l + viewDir);\n" +
+            "    float spec = pow(max(dot(n, halfVec), 0.0), 26.0) * uSpecular * 0.65;\n" +
+            "    // Subtle warm sunset rim highlight for crisp character/car silhouettes\n" +
+            "    float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.2) * 0.18;\n" +
+            "    vec3 lit = uColor.rgb * (ambient + sun) + vec3(1.0, 0.82, 0.52) * (spec + rim * (1.0 - uEmissive));\n" +
+            "    // Slight warm saturation lift (PS2 San Andreas vibe)\n" +
+            "    vec3 graded = mix(lit, uColor.rgb * 1.18, clamp(uEmissive, 0.0, 1.0));\n" +
             "    float dist = length(vWorldPos - uCamPos);\n" +
             "    float fog = clamp((dist - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);\n" +
-            "    gl_FragColor = vec4(mix(finalCol, uFogColor, fog * fog), uColor.a);\n" +
+            "    gl_FragColor = vec4(mix(graded, uFogColor, fog * fog * 0.92), uColor.a);\n" +
             "}\n";
 
     public final int programId;
@@ -57,6 +64,7 @@ public class ShaderProgram {
     public final int uModelMatrix;
     public final int uColor;
     public final int uEmissive;
+    public final int uSpecular;
     public final int uLightDir;
     public final int uCamPos;
     public final int uFogColor;
@@ -83,6 +91,7 @@ public class ShaderProgram {
         uModelMatrix = GLES20.glGetUniformLocation(programId, "uModelMatrix");
         uColor = GLES20.glGetUniformLocation(programId, "uColor");
         uEmissive = GLES20.glGetUniformLocation(programId, "uEmissive");
+        uSpecular = GLES20.glGetUniformLocation(programId, "uSpecular");
         uLightDir = GLES20.glGetUniformLocation(programId, "uLightDir");
         uCamPos = GLES20.glGetUniformLocation(programId, "uCamPos");
         uFogColor = GLES20.glGetUniformLocation(programId, "uFogColor");

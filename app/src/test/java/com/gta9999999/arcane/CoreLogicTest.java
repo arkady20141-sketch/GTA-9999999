@@ -210,6 +210,13 @@ public class CoreLogicTest {
         engine.nearbyVehicle = car;
         engine.hijackNearest(false);
         assertTrue(engine.wanted.stars >= 1);
+        assertTrue("Door should fly open on loud hijack", car.doorOpenAngle > 0.8f);
+        assertEquals("INFERNUS", engine.vehicleBannerName);
+        assertTrue(engine.vehicleBannerTimer > 0f);
+        assertTrue(engine.hijackAnimTimer > 0f);
+        // Step past hijack animation -> door closes smoothly
+        for (int i = 0; i < 30; i++) engine.update(0.05f);
+        assertEquals(0f, car.targetDoorAngle, 0.01f);
 
         assertEquals("3D", engine.getCameraModeLabel());
         engine.cycleCameraMode();

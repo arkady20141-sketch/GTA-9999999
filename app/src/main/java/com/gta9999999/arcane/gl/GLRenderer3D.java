@@ -64,7 +64,8 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        GLES20.glClearColor(0.06f, 0.08f, 0.17f, 1.0f);
+        // GTA: San Andreas golden-hour California sunset sky
+        GLES20.glClearColor(0.86f, 0.56f, 0.34f, 1.0f);
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glEnable(GLES20.GL_CULL_FACE);
         GLES20.glCullFace(GLES20.GL_BACK);
@@ -101,7 +102,7 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
 
         // Dynamically tighten FOV when aiming for precision shots on arms/legs/heads!
         float ratio = (float) surfaceWidth / (float) surfaceHeight;
-        float fov = engine.player.aiming ? 38f : 56f;
+        float fov = engine.player.aiming ? 38f : (engine.hijackAnimTimer > 0f ? 50f : 56f);
         Matrix.perspectiveM(projMatrix, 0, fov, ratio, 4f, 2800f);
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
@@ -109,11 +110,13 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
 
         setupCamera();
 
-        GLES20.glUniform3f(shader.uLightDir, 0.48f, 0.85f, 0.32f);
+        // Low golden-hour Los Santos sun & warm heat-haze horizon fog
+        GLES20.glUniform3f(shader.uLightDir, 0.62f, 0.56f, -0.55f);
         GLES20.glUniform3f(shader.uCamPos, camPosX, camPosY, camPosZ);
-        GLES20.glUniform3f(shader.uFogColor, 0.06f, 0.08f, 0.17f);
-        GLES20.glUniform1f(shader.uFogStart, 680f);
-        GLES20.glUniform1f(shader.uFogEnd, 1850f);
+        GLES20.glUniform3f(shader.uFogColor, 0.86f, 0.56f, 0.34f);
+        GLES20.glUniform1f(shader.uFogStart, 720f);
+        GLES20.glUniform1f(shader.uFogEnd, 1950f);
+        GLES20.glUniform1f(shader.uSpecular, 0.0f);
 
         // Opaque world pass
         GLES20.glDisable(GLES20.GL_BLEND);
@@ -243,42 +246,64 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
 
     private void drawSkyMoon() {
         sphereMesh.bind(shader);
-        drawMesh(sphereMesh, camPosX + 420f, 680f, camPosZ - 1150f, 0f, 140f, 140f, 140f, 0xFFBAE6FD, 1f, 1f);
-        drawMesh(sphereMesh, camPosX + 420f, 680f, camPosZ - 1150f, 0f, 170f, 170f, 170f, 0xFF38BDF8, 1f, 0.7f);
+        // Low golden California sunset sun with warm orange corona
+        drawMesh(sphereMesh, camPosX + 680f, 340f, camPosZ - 1150f, 0f, 165f, 165f, 165f, 0xFFFFF3B0, 1f, 1f);
+        drawMesh(sphereMesh, camPosX + 680f, 340f, camPosZ - 1150f, 0f, 220f, 220f, 220f, 0xFFFF9F1C, 1f, 0.85f);
     }
 
     private void drawGroundAndRoads() {
         planeMesh.bind(shader);
+        // Warm sandy Los Santos city ground
         drawMesh(planeMesh, WorldMap.WORLD_SIZE * 0.5f, 0f, WorldMap.WORLD_SIZE * 0.5f,
-                0f, WorldMap.WORLD_SIZE, 1f, WorldMap.WORLD_SIZE, 0xFF1F263B, 1f, 0f);
+                0f, WorldMap.WORLD_SIZE, 1f, WorldMap.WORLD_SIZE, 0xFF8C7A63, 1f, 0f);
 
+        // Lush California grass parks
         for (WorldMap.ParkZone pz : engine.world.parkZones) {
-            drawMesh(planeMesh, pz.x + pz.w * 0.5f, 0.4f, pz.y + pz.h * 0.5f, 0f, pz.w, 1f, pz.h, 0xFF166534, 1f, 0f);
+            drawMesh(planeMesh, pz.x + pz.w * 0.5f, 0.4f, pz.y + pz.h * 0.5f, 0f, pz.w, 1f, pz.h, 0xFF3E7B34, 1f, 0f);
         }
 
+        // Warm sunlit concrete sidewalks & curbs
         float rw = WorldMap.ROAD_WIDTH, sw = WorldMap.SIDEWALK_WIDTH, corridor = rw + sw * 2f;
         for (float rc : WorldMap.ROAD_CENTERS) {
-            drawMesh(planeMesh, WorldMap.WORLD_SIZE * 0.5f, 0.5f, rc, 0f, WorldMap.WORLD_SIZE, 1f, corridor, 0xFF3B435B, 1f, 0f);
-            drawMesh(planeMesh, rc, 0.5f, WorldMap.WORLD_SIZE * 0.5f, 0f, corridor, 1f, WorldMap.WORLD_SIZE, 0xFF3B435B, 1f, 0f);
+            drawMesh(planeMesh, WorldMap.WORLD_SIZE * 0.5f, 0.5f, rc, 0f, WorldMap.WORLD_SIZE, 1f, corridor, 0xFFB8AA95, 1f, 0f);
+            drawMesh(planeMesh, rc, 0.5f, WorldMap.WORLD_SIZE * 0.5f, 0f, corridor, 1f, WorldMap.WORLD_SIZE, 0xFFB8AA95, 1f, 0f);
         }
+        // Sun-bleached charcoal asphalt
         for (float rc : WorldMap.ROAD_CENTERS) {
-            drawMesh(planeMesh, WorldMap.WORLD_SIZE * 0.5f, 0.8f, rc, 0f, WorldMap.WORLD_SIZE, 1f, rw, 0xFF151924, 1f, 0f);
-            drawMesh(planeMesh, rc, 0.8f, WorldMap.WORLD_SIZE * 0.5f, 0f, rw, 1f, WorldMap.WORLD_SIZE, 0xFF151924, 1f, 0f);
+            drawMesh(planeMesh, WorldMap.WORLD_SIZE * 0.5f, 0.8f, rc, 0f, WorldMap.WORLD_SIZE, 1f, rw, 0xFF323438, 1f, 0f);
+            drawMesh(planeMesh, rc, 0.8f, WorldMap.WORLD_SIZE * 0.5f, 0f, rw, 1f, WorldMap.WORLD_SIZE, 0xFF323438, 1f, 0f);
         }
+        // Classic SA double yellow center lines + white crosswalk zebra stripes near intersections
         for (float rc : WorldMap.ROAD_CENTERS) {
             for (float x = 180f; x < WorldMap.WORLD_SIZE - 180f; x += 96f) {
-                if (inRange(x, rc)) drawMesh(planeMesh, x, 1.1f, rc, 0f, 38f, 1f, 5f, 0xFFFFD166, 1f, 0.65f);
+                if (!inRange(x, rc)) continue;
+                drawMesh(planeMesh, x, 1.1f, rc - 4f, 0f, 46f, 1f, 3.2f, 0xFFF4C430, 1f, 0.25f);
+                drawMesh(planeMesh, x, 1.1f, rc + 4f, 0f, 46f, 1f, 3.2f, 0xFFF4C430, 1f, 0.25f);
             }
             for (float z = 180f; z < WorldMap.WORLD_SIZE - 180f; z += 96f) {
-                if (inRange(rc, z)) drawMesh(planeMesh, rc, 1.1f, z, 0f, 5f, 1f, 38f, 0xFFFFD166, 1f, 0.65f);
+                if (!inRange(rc, z)) continue;
+                drawMesh(planeMesh, rc - 4f, 1.1f, z, 0f, 3.2f, 1f, 46f, 0xFFF4C430, 1f, 0.25f);
+                drawMesh(planeMesh, rc + 4f, 1.1f, z, 0f, 3.2f, 1f, 46f, 0xFFF4C430, 1f, 0.25f);
             }
         }
+        for (float ix : WorldMap.ROAD_CENTERS) {
+            for (float iz : WorldMap.ROAD_CENTERS) {
+                if (!inRange(ix, iz)) continue;
+                for (int s = -2; s <= 2; s++) {
+                    drawMesh(planeMesh, ix + s * 22f, 1.15f, iz - rw * 0.5f - 10f, 0f, 10f, 1f, 22f, 0xFFEFECE6, 1f, 0.12f);
+                    drawMesh(planeMesh, ix + s * 22f, 1.15f, iz + rw * 0.5f + 10f, 0f, 10f, 1f, 22f, 0xFFEFECE6, 1f, 0.12f);
+                    drawMesh(planeMesh, ix - rw * 0.5f - 10f, 1.15f, iz + s * 22f, 0f, 22f, 1f, 10f, 0xFFEFECE6, 1f, 0.12f);
+                    drawMesh(planeMesh, ix + rw * 0.5f + 10f, 1.15f, iz + s * 22f, 0f, 22f, 1f, 10f, 0xFFEFECE6, 1f, 0.12f);
+                }
+            }
+        }
+        // Low terracotta perimeter city walls
         boxMesh.bind(shader);
         float b = 52f, span = WorldMap.WORLD_SIZE - b * 2f;
-        drawMesh(boxMesh, WorldMap.WORLD_SIZE * 0.5f, 14f, b, 0f, span, 28f, 10f, 0xFF38BDF8, 1f, 0.55f);
-        drawMesh(boxMesh, WorldMap.WORLD_SIZE * 0.5f, 14f, WorldMap.WORLD_SIZE - b, 0f, span, 28f, 10f, 0xFF38BDF8, 1f, 0.55f);
-        drawMesh(boxMesh, b, 14f, WorldMap.WORLD_SIZE * 0.5f, 0f, 10f, 28f, span, 0xFF38BDF8, 1f, 0.55f);
-        drawMesh(boxMesh, WorldMap.WORLD_SIZE - b, 14f, WorldMap.WORLD_SIZE * 0.5f, 0f, 10f, 28f, span, 0xFF38BDF8, 1f, 0.55f);
+        drawMesh(boxMesh, WorldMap.WORLD_SIZE * 0.5f, 14f, b, 0f, span, 28f, 10f, 0xFFB06D46, 1f, 0f);
+        drawMesh(boxMesh, WorldMap.WORLD_SIZE * 0.5f, 14f, WorldMap.WORLD_SIZE - b, 0f, span, 28f, 10f, 0xFFB06D46, 1f, 0f);
+        drawMesh(boxMesh, b, 14f, WorldMap.WORLD_SIZE * 0.5f, 0f, 10f, 28f, span, 0xFFB06D46, 1f, 0f);
+        drawMesh(boxMesh, WorldMap.WORLD_SIZE - b, 14f, WorldMap.WORLD_SIZE * 0.5f, 0f, 10f, 28f, span, 0xFFB06D46, 1f, 0f);
     }
 
     private void drawShopsPropertiesAndRobbery() {
@@ -412,40 +437,88 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
         }
     }
 
+    private static final int[] SA_WALL_PALETTE = {
+            0xFFD9C3A3, // Warm cream stucco
+            0xFFC99E7A, // Sandstone adobe
+            0xFFB88467, // Terracotta
+            0xFF9EA8B3, // Concrete tower
+            0xFF8AA4B8, // Sunlit glass blue-grey
+            0xFFD2B48C  // Tan Los Santos plaster
+    };
+
     private void drawBuildings() {
         for (int i = 0; i < engine.world.buildings.size(); i++) {
             WorldMap.Building b = engine.world.buildings.get(i);
             float cx = b.x + b.w * 0.5f, cz = b.y + b.h * 0.5f;
             if (!inRange(cx, cz)) continue;
             float bh = b.height * 4.4f;
+            int wallCol = SA_WALL_PALETTE[i % SA_WALL_PALETTE.length];
+            boolean glassTower = (i % 5 == 3 || i % 5 == 4);
+
+            // Ground ambient contact shadow band
+            planeMesh.bind(shader);
+            drawMesh(planeMesh, cx + 10f, 0.95f, cz + 12f, 0f, b.w + 18f, 1f, b.h + 18f, 0xFF2B221C, 1f, 0f);
+
             boxMesh.bind(shader);
-            drawMesh(boxMesh, cx, bh * 0.5f, cz, 0f, b.w, bh, b.h, b.wallColor, 1f, 0f);
+            GLES20.glUniform1f(shader.uSpecular, glassTower ? 0.65f : 0.08f);
+            drawMesh(boxMesh, cx, bh * 0.5f, cz, 0f, b.w, bh, b.h, wallCol, 1f, 0f);
+
+            // Recessed sunlit / sunset window bands
             for (float wy = 28f; wy < bh - 20f; wy += 36f) {
-                drawMesh(boxMesh, cx, wy, cz, 0f, b.w + 2.5f, 8f, b.h + 2.5f,
-                        b.hasRune ? 0xFF67E8F9 : 0xFFFDE68A, 1f, 0.82f);
+                int winCol = glassTower ? 0xFF5F819B : 0xFF3E352D;
+                drawMesh(boxMesh, cx, wy, cz, 0f, b.w + 2.2f, 9f, b.h + 2.2f, winCol, 1f, glassTower ? 0.16f : 0f);
+                // Sunset window reflections
+                if ((int) (wy / 36f) % 2 == 0) {
+                    drawMesh(boxMesh, cx, wy + 2f, cz, 0f, b.w + 2.8f, 3f, b.h + 2.8f, 0xFFF4B168, 1f, 0.52f);
+                }
             }
-            drawMesh(boxMesh, cx, bh + 5f, cz, 0f, b.w + 8f, 10f, b.h + 8f, b.roofColor, 1f, 0.08f);
-            drawMesh(boxMesh, cx, bh + 11f, cz, 0f, b.w + 11f, 3f, b.h + 11f, b.trimColor, 1f, 0.65f);
+
+            GLES20.glUniform1f(shader.uSpecular, 0.0f);
+            // Roof parapet & terracotta trim
+            int roofCol = glassTower ? 0xFF586573 : 0xFF9C6D4E;
+            drawMesh(boxMesh, cx, bh + 5f, cz, 0f, b.w + 8f, 10f, b.h + 8f, roofCol, 1f, 0f);
+            drawMesh(boxMesh, cx, bh + 11f, cz, 0f, b.w + 11f, 3f, b.h + 11f, 0xFFE6C8A4, 1f, 0.15f);
+            // Rooftop AC unit detail
+            drawMesh(boxMesh, cx - b.w * 0.22f, bh + 18f, cz + b.h * 0.16f, 0f, 24f, 12f, 18f, 0xFF6B7280, 1f, 0f);
+
             if (b.isTower) {
                 coneMesh.bind(shader);
                 float spH = 88f;
                 drawMesh(coneMesh, cx, bh + 12f + spH * 0.5f, cz, 0f,
-                        Math.min(b.w, b.h) * 0.56f, spH, Math.min(b.w, b.h) * 0.56f, b.roofColor, 1f, 0.15f);
+                        Math.min(b.w, b.h) * 0.50f, spH, Math.min(b.w, b.h) * 0.50f, 0xFF6B7A8C, 1f, 0.12f);
                 sphereMesh.bind(shader);
-                drawMesh(sphereMesh, cx, bh + 18f + spH, cz, 0f, 16f, 16f, 16f, b.trimColor, 1f, 0.95f);
+                drawMesh(sphereMesh, cx, bh + 18f + spH, cz, 0f, 14f, 14f, 14f, 0xFFEF4444, 1f, 0.95f);
             }
         }
     }
 
     private void drawTrees() {
+        // Iconic Los Santos Palm Trees!
         for (int i = 0; i < engine.world.trees.size(); i++) {
             WorldMap.Tree t = engine.world.trees.get(i);
             if (!inRange(t.x, t.y)) continue;
+            float trunkH = 74f + (i % 3) * 14f;
+            float lean = ((i % 2 == 0) ? 1f : -1f) * 3.5f;
+
+            // Segmented curved palm trunk
             cylMesh.bind(shader);
-            drawMesh(cylMesh, t.x, 18f, t.y, 0f, 11f, 36f, 11f, 0xFF5C3A21, 1f, 0f);
+            drawMesh(cylMesh, t.x, trunkH * 0.25f, t.y, 0f, 9f, trunkH * 0.52f, 9f, 0xFF7C5A3B, 1f, 0f);
+            drawMesh(cylMesh, t.x + lean, trunkH * 0.72f, t.y + lean * 0.6f, 0f, 6.8f, trunkH * 0.55f, 6.8f, 0xFF8C6745, 1f, 0f);
+
+            // Radiating lush palm frond crown
+            float topX = t.x + lean * 1.4f;
+            float topZ = t.y + lean * 0.9f;
+            boxMesh.bind(shader);
+            for (int f = 0; f < 6; f++) {
+                float fDeg = f * 60f + (i * 19f);
+                float rad = (float) Math.toRadians(fDeg);
+                float fx = topX + (float) Math.cos(rad) * 18f;
+                float fz = topZ + (float) Math.sin(rad) * 18f;
+                int frondCol = (f % 2 == 0) ? 0xFF3E8E3A : 0xFF2F6F2C;
+                drawMesh(boxMesh, fx, trunkH + 1f - (f % 2) * 3f, fz, -fDeg, 36f, 4f, 10f, frondCol, 1f, 0f);
+            }
             sphereMesh.bind(shader);
-            drawMesh(sphereMesh, t.x, 44f, t.y, 0f, t.radius * 1.9f, t.radius * 1.6f, t.radius * 1.9f, t.color, 1f, 0f);
-            drawMesh(sphereMesh, t.x, 60f, t.y, 0f, t.radius * 1.25f, t.radius * 1.2f, t.radius * 1.25f, 0xFF22C55E, 1f, 0.05f);
+            drawMesh(sphereMesh, topX, trunkH + 3f, topZ, 0f, 14f, 10f, 14f, 0xFF4F7935, 1f, 0f);
         }
     }
 
@@ -455,27 +528,71 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
             float deg = (float) -Math.toDegrees(v.angle);
             float baseY = 8f + v.zHeight;
             float len = v.type.length, wid = v.type.width;
-            int body = v.wrecked ? 0xFF334155 : v.bodyColor;
+            int body = v.wrecked ? 0xFF3F3D3B : v.bodyColor;
+            float cos = (float) Math.cos(v.angle), sin = (float) Math.sin(v.angle);
+            float rx = -sin * (wid * 0.34f), rz = cos * (wid * 0.34f);
+
+            // Crisp San Andreas ground contact shadow under vehicle
+            planeMesh.bind(shader);
+            drawMesh(planeMesh, v.x + 4f, 1.35f, v.y + 4f, deg, len * 1.06f, 1f, wid * 1.12f, 0xFF1F1915, 1f, 0f);
+
+            // Glossy car paint specular highlight!
+            GLES20.glUniform1f(shader.uSpecular, v.wrecked ? 0.05f : 0.90f);
 
             boxMesh.bind(shader);
-            drawMesh(boxMesh, v.x, baseY + 6f, v.y, deg, len, 16f, wid, body, 1f, 0f);
-            float cabH = v.type == Vehicle.Type.VAN ? 20f : 14f;
-            float cabL = v.type == Vehicle.Type.VAN ? len * 0.72f : len * 0.48f;
-            drawMesh(boxMesh, v.x, baseY + 14f + cabH * 0.5f, v.y, deg, cabL, cabH, wid * 0.86f,
-                    v.wrecked ? 0xFF1E293B : 0xFF0F172A, 1f, 0.08f);
-            drawMesh(boxMesh, v.x, baseY + 15f + cabH, v.y, deg, cabL * 0.88f, 3f, wid * 0.78f,
-                    v.wrecked ? 0xFF475569 : v.accentColor, 1f, 0.35f);
+            // Lower chassis body
+            drawMesh(boxMesh, v.x, baseY + 6f, v.y, deg, len, 15f, wid, body, 1f, 0f);
+            // Front & rear chrome/dark bumpers
+            float fx = v.x + cos * (len * 0.50f), fz = v.y + sin * (len * 0.50f);
+            float bx = v.x - cos * (len * 0.50f), bz = v.y - sin * (len * 0.50f);
+            drawMesh(boxMesh, fx, baseY + 2f, fz, deg, 5f, 5f, wid * 1.02f, 0xFFD4D4D8, 1f, 0.1f);
+            drawMesh(boxMesh, bx, baseY + 2f, bz, deg, 5f, 5f, wid * 1.02f, 0xFFD4D4D8, 1f, 0.1f);
 
-            float cos = (float) Math.cos(v.angle), sin = (float) Math.sin(v.angle);
-            float rx = -sin * (wid * 0.32f), rz = cos * (wid * 0.32f);
-            if (!v.wrecked) {
-                float fx = v.x + cos * (len * 0.5f), fz = v.y + sin * (len * 0.5f);
-                drawMesh(boxMesh, fx + rx, baseY + 7f, fz + rz, deg, 4f, 5f, 8f, 0xFFFEF08A, 1f, 1f);
-                drawMesh(boxMesh, fx - rx, baseY + 7f, fz - rz, deg, 4f, 5f, 8f, 0xFFFEF08A, 1f, 1f);
-                float bx = v.x - cos * (len * 0.5f), bz = v.y - sin * (len * 0.5f);
-                drawMesh(boxMesh, bx + rx, baseY + 7f, bz + rz, deg, 4f, 5f, 8f, 0xFFEF4444, 1f, 0.9f);
-                drawMesh(boxMesh, bx - rx, baseY + 7f, bz - rz, deg, 4f, 5f, 8f, 0xFFEF4444, 1f, 0.9f);
+            // Cabin / Tinted Glass Greenhouse
+            float cabH = v.type == Vehicle.Type.VAN ? 21f : 14f;
+            float cabL = v.type == Vehicle.Type.VAN ? len * 0.72f : len * 0.48f;
+            drawMesh(boxMesh, v.x - cos * (v.type == Vehicle.Type.VAN ? 2f : 4f), baseY + 13.5f + cabH * 0.5f,
+                    v.y - sin * (v.type == Vehicle.Type.VAN ? 2f : 4f), deg, cabL, cabH, wid * 0.84f,
+                    v.wrecked ? 0xFF27272A : 0xFF1B2430, 1f, 0.12f);
+            // Painted roof panel
+            drawMesh(boxMesh, v.x - cos * (v.type == Vehicle.Type.VAN ? 2f : 4f), baseY + 14.5f + cabH,
+                    v.y - sin * (v.type == Vehicle.Type.VAN ? 2f : 4f), deg, cabL * 0.88f, 3.2f, wid * 0.80f,
+                    v.wrecked ? 0xFF475569 : (v.isPolice ? 0xFFF8FAFC : body), 1f, 0f);
+
+            // Racing spoiler on Coupe / Hyper (Infernus / Cheetah vibe!)
+            if (v.type == Vehicle.Type.COUPE || v.type == Vehicle.Type.HYPER) {
+                float sx = v.x - cos * (len * 0.44f), sz = v.y - sin * (len * 0.44f);
+                drawMesh(boxMesh, sx, baseY + 20f, sz, deg, 9f, 3f, wid * 0.96f, v.accentColor, 1f, 0.15f);
+                drawMesh(boxMesh, sx + rx * 0.7f, baseY + 15.5f, sz + rz * 0.7f, deg, 5f, 8f, 3f, body, 1f, 0f);
+                drawMesh(boxMesh, sx - rx * 0.7f, baseY + 15.5f, sz - rz * 0.7f, deg, 5f, 8f, 3f, body, 1f, 0f);
             }
+
+            // Animated Swinging Driver's Door (GTA San Andreas hijack/exit!)
+            if (v.doorOpenAngle > 0.04f) {
+                float hingeX = v.x + sin * (wid * 0.50f) + cos * (len * 0.18f);
+                float hingeZ = v.y - cos * (wid * 0.50f) + sin * (len * 0.18f);
+                float doorLen = len * 0.30f;
+                float doorWorldAngle = v.angle - v.doorOpenAngle;
+                float doorDeg = (float) -Math.toDegrees(doorWorldAngle);
+                float dcx = hingeX - (float) Math.cos(doorWorldAngle) * (doorLen * 0.5f);
+                float dcz = hingeZ - (float) Math.sin(doorWorldAngle) * (doorLen * 0.5f);
+                drawMesh(boxMesh, dcx, baseY + 7f, dcz, doorDeg, doorLen, 13f, 3.5f, body, 1f, 0f);
+                drawMesh(boxMesh, dcx, baseY + 16f, dcz, doorDeg, doorLen * 0.85f, 7f, 2.5f, 0xFF1E293B, 1f, 0.1f);
+            }
+
+            GLES20.glUniform1f(shader.uSpecular, 0.0f);
+
+            // Headlights & bright red brake lights
+            if (!v.wrecked) {
+                drawMesh(boxMesh, fx + rx, baseY + 7.5f, fz + rz, deg, 4f, 5f, 9f, 0xFFFFF7CC, 1f, 1f);
+                drawMesh(boxMesh, fx - rx, baseY + 7.5f, fz - rz, deg, 4f, 5f, 9f, 0xFFFFF7CC, 1f, 1f);
+                int tailCol = v.braking ? 0xFFFF2222 : 0xFFDC2626;
+                float tailGlow = v.braking ? 1.0f : 0.72f;
+                drawMesh(boxMesh, bx + rx, baseY + 7.5f, bz + rz, deg, 4f, 5f, 9f, tailCol, 1f, tailGlow);
+                drawMesh(boxMesh, bx - rx, baseY + 7.5f, bz - rz, deg, 4f, 5f, 9f, tailCol, 1f, tailGlow);
+            }
+
+            // Police flashing red/blue LSPD lightbar
             if (v.isPolice && !v.wrecked) {
                 boolean red = Math.sin(v.sirenPhase) > 0;
                 drawMesh(boxMesh, v.x + rx * 0.45f, baseY + 32f, v.y + rz * 0.45f, deg, 10f, 6f, 10f,
@@ -483,21 +600,32 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
                 drawMesh(boxMesh, v.x - rx * 0.45f, baseY + 32f, v.y - rz * 0.45f, deg, 10f, 6f, 10f,
                         red ? 0xFF38BDF8 : 0xFFEF4444, 1f, 1f);
             }
+
+            // 4 Wheels with steering angle on front axle & spinning rims
             cylMesh.bind(shader);
             for (int side = -1; side <= 1; side += 2) {
                 for (int axle = -1; axle <= 1; axle += 2) {
                     float wx = v.x + cos * (len * 0.30f * axle) - sin * (wid * 0.50f * side);
                     float wz = v.y + sin * (len * 0.30f * axle) + cos * (wid * 0.50f * side);
+                    float wheelDeg = deg + (axle > 0 ? (float) -Math.toDegrees(v.steerAngle) : 0f);
                     Matrix.setIdentityM(modelMatrix, 0);
                     Matrix.translateM(modelMatrix, 0, wx, baseY - 1f, wz);
-                    Matrix.rotateM(modelMatrix, 0, deg, 0f, 1f, 0f);
+                    Matrix.rotateM(modelMatrix, 0, wheelDeg, 0f, 1f, 0f);
+                    Matrix.rotateM(modelMatrix, 0, v.wheelSpinDeg, 0f, 0f, 1f);
                     Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f);
-                    Matrix.scaleM(modelMatrix, 0, 14f, 7f, 14f);
+                    Matrix.scaleM(modelMatrix, 0, 15f, 7.5f, 15f);
                     Matrix.multiplyMM(mvpMatrix, 0, viewProjMatrix, 0, modelMatrix, 0);
                     GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, modelMatrix, 0);
                     GLES20.glUniformMatrix4fv(shader.uMVPMatrix, 1, false, mvpMatrix, 0);
-                    GLES20.glUniform4f(shader.uColor, 0.08f, 0.09f, 0.12f, 1f);
+                    GLES20.glUniform4f(shader.uColor, 0.08f, 0.09f, 0.11f, 1f);
                     GLES20.glUniform1f(shader.uEmissive, 0f);
+                    cylMesh.draw();
+
+                    // Chrome hubcap rim
+                    Matrix.scaleM(modelMatrix, 0, 0.55f, 1.15f, 0.55f);
+                    Matrix.multiplyMM(mvpMatrix, 0, viewProjMatrix, 0, modelMatrix, 0);
+                    GLES20.glUniformMatrix4fv(shader.uMVPMatrix, 1, false, mvpMatrix, 0);
+                    GLES20.glUniform4f(shader.uColor, 0.80f, 0.82f, 0.86f, 1f);
                     cylMesh.draw();
                 }
             }

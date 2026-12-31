@@ -101,6 +101,7 @@ public class HudOverlayView extends View {
         drawMinimap(c);
         drawTopHud(c);
         drawControls(c);
+        drawVehicleBannerAndSpeedo(c);
         drawToast(c);
 
         if (engine.state == GameState.DIALOG) drawDialogCard(c);
@@ -467,6 +468,48 @@ public class HudOverlayView extends View {
         if (engine.nearbyTailor != null) return "ОДЯГ";
         if (engine.nearbyProperty != null) return engine.nearbyProperty.owned ? "БАЗА" : "КУПИТИ";
         return null;
+    }
+
+    private void drawVehicleBannerAndSpeedo(Canvas c) {
+        float u = ui.unit;
+        // Compact speedometer badge while driving
+        if (engine.player.currentVehicle != null) {
+            Vehicle v = engine.player.currentVehicle;
+            int kmh = Math.round(Math.abs(v.speed) * 0.38f);
+            float sx = ui.actX - 6f * u;
+            float sy = ui.actY - ui.actRadius - 42f * u;
+            rect.set(sx - 56f * u, sy - 20f * u, sx + 56f * u, sy + 14f * u);
+            fill.setColor(0xCC0D1021);
+            c.drawRoundRect(rect, 10f * u, 10f * u, fill);
+            stroke.setColor(0xAAFFD166);
+            stroke.setStrokeWidth(2f * u);
+            c.drawRoundRect(rect, 10f * u, 10f * u, stroke);
+            textBold.setTextAlign(Paint.Align.CENTER);
+            textBold.setTextSize(15f * u);
+            fill.setColor(0xFFFFFFFF);
+            c.drawText(kmh + " KM/H", sx, sy + 2f * u, textBold);
+        }
+
+        // Classic GTA: San Andreas fading golden vehicle name banner!
+        if (engine.vehicleBannerTimer > 0f && !engine.vehicleBannerName.isEmpty()) {
+            float alpha = Math.min(1f, engine.vehicleBannerTimer / 0.8f);
+            float bx = ui.width - 36f * u;
+            float by = ui.height * 0.56f;
+            textBold.setTextAlign(Paint.Align.RIGHT);
+
+            // Dark outline drop shadow
+            textBold.setTextSize(34f * u);
+            fill.setColor(withAlpha(0xFF000000, (int) (210 * alpha)));
+            c.drawText(engine.vehicleBannerName, bx + 2.5f * u, by + 2.5f * u, textBold);
+            fill.setColor(withAlpha(0xFFFFD166, (int) (255 * alpha)));
+            c.drawText(engine.vehicleBannerName, bx, by, textBold);
+
+            textBold.setTextSize(15f * u);
+            fill.setColor(withAlpha(0xFF000000, (int) (190 * alpha)));
+            c.drawText(engine.vehicleBannerPlate, bx + 1.5f * u, by + 21.5f * u, textBold);
+            fill.setColor(withAlpha(0xFFF8FAFC, (int) (240 * alpha)));
+            c.drawText(engine.vehicleBannerPlate, bx, by + 20f * u, textBold);
+        }
     }
 
     private void drawToast(Canvas c) {
