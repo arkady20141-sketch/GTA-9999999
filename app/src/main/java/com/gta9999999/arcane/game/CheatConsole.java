@@ -5,17 +5,14 @@ import java.util.Locale;
 /**
  * In-game cheat console processor.
  * Required commands:
- *  - "skip": instantly completes the current mission (advances story or opens Free Roam)
- *  - "all":  instantly unlocks ALL superpowers regardless of story progress
+ *  - "skip":       instantly completes current mission (advances story or opens Free Roam)
+ *  - "all":        instantly unlocks ALL superpowers regardless of story progress
+ *  - "money":      adds $1,000,000 to player balance
+ *  - "guns":       unlocks ALL weapons with infinite ammo
+ *  - "properties": unlocks ALL real estate properties on the map
+ *  - "disarm":     instantly knocks weapons out of the hands of all nearby enemies
  *
- * Bonus commands:
- *  - "skipall": skips entire storyline into Free Roam
- *  - "clear":   clears wanted stars & police trait memory
- *  - "heal":    full HP restore
- *  - "outfit":  instant disguise change (fools police traits)
- *  - "car":     spawns an Arcane Hyper-Coupe next to the player
- *  - "chaos":   instant 4-star wanted pursuit
- *  - "help":    lists available commands
+ * Bonus commands: "skipall", "clear", "heal", "outfit", "car", "chaos", "help"
  */
 public class CheatConsole {
 
@@ -23,6 +20,10 @@ public class CheatConsole {
         String skipMission();
         String skipAllStory();
         String unlockAllPowers();
+        String addMillionMoney();
+        String unlockAllGuns();
+        String unlockAllProperties();
+        String disarmNearbyEnemies();
         String clearWanted();
         String healPlayer();
         String cycleOutfit();
@@ -42,11 +43,11 @@ public class CheatConsole {
 
     public static Result execute(String rawInput, Actions actions) {
         if (rawInput == null) {
-            return new Result(false, "Введіть команду (наприклад: skip, all, help)");
+            return new Result(false, "Введіть команду (skip, all, money, guns, properties, disarm, help)");
         }
         String cmd = rawInput.trim().toLowerCase(Locale.ROOT);
         if (cmd.isEmpty()) {
-            return new Result(false, "Порожня команда. Спробуйте: skip, all, help");
+            return new Result(false, "Порожня команда. Спробуйте: money, guns, disarm, help");
         }
 
         switch (cmd) {
@@ -58,6 +59,14 @@ public class CheatConsole {
                 return new Result(true, actions.skipAllStory());
             case "all":
                 return new Result(true, actions.unlockAllPowers());
+            case "money":
+                return new Result(true, actions.addMillionMoney());
+            case "guns":
+                return new Result(true, actions.unlockAllGuns());
+            case "properties":
+                return new Result(true, actions.unlockAllProperties());
+            case "disarm":
+                return new Result(true, actions.disarmNearbyEnemies());
             case "clear":
                 return new Result(true, actions.clearWanted());
             case "heal":
@@ -71,9 +80,9 @@ public class CheatConsole {
                 return new Result(true, actions.triggerChaos());
             case "help":
                 return new Result(true,
-                        "Команди: skip (пройти місію), all (всі сили), skipall (вільний режим), " +
-                                "clear (зняти розшук), heal (HP), outfit (змінити образ), " +
-                                "car (гіперкар), chaos (4★ погоня)");
+                        "Чити: money (+$1M), guns (уся зброя ∞), properties (усі будинки), " +
+                                "disarm (роззброїти ворогів), skip (пройти місію), all (всі сили), " +
+                                "skipall, clear, heal, outfit, car, chaos");
             default:
                 return new Result(false, "Невідомий чит: «" + cmd + "». Введіть help");
         }

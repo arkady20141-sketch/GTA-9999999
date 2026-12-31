@@ -1,8 +1,8 @@
 package com.gta9999999.arcane.game;
 
 /**
- * Driveable fantasy-modern vehicle with color, license plate (used for police traits),
- * driver state, and telekinesis lift/throw support.
+ * Driveable fantasy-modern vehicle with color, license plate, driver state,
+ * telekinesis lift/throw support, and optional company ticker tie-in for stock market shocks.
  */
 public class Vehicle {
     public enum Type {
@@ -10,7 +10,7 @@ public class Vehicle {
         COUPE("Маго-купе", 78f, 36f, 470f, 125f, 165f),
         VAN("Бронефургон", 90f, 44f, 300f, 230f, 110f),
         POLICE("Патруль Варти", 80f, 38f, 430f, 175f, 155f),
-        HYPER("Гіпер-Аether", 82f, 37f, 540f, 160f, 190f);
+        HYPER("Гіпер-Aether", 82f, 37f, 540f, 160f, 190f);
 
         public final String label;
         public final float length;
@@ -35,15 +35,15 @@ public class Vehicle {
     public int bodyColor;
     public int accentColor;
     public String plate;
+    public String companyTicker; // e.g. "AET", "VLT", "ARC", "GLD" — destroying hits stocks!
 
     public float x, y;
-    public float angle; // radians
+    public float angle;
     public float speed;
     public float vx, vy;
     public float hp;
     public float maxHp;
 
-    // Driver / AI state
     public boolean playerDriven;
     public boolean hasAiDriver;
     public boolean driverSleeping;
@@ -51,16 +51,15 @@ public class Vehicle {
     public boolean isPolice;
     public boolean sirenOn;
     public float aiTurnTimer;
-    public int patrolDir = 1; // 0=+x, 1=+y, 2=-x, 3=-y
+    public int patrolDir = 1;
     public boolean missionTarget;
 
-    // Telekinesis state
     public boolean telekinesisActive;
     public float telekinesisTimer;
     public float zHeight;
 
-    // Visual state
     public boolean wrecked;
+    public boolean wreckageReported;
     public float sirenPhase;
     public float hornRipple;
 

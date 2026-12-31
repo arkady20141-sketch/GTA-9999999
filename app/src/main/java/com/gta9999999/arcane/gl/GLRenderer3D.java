@@ -5,6 +5,8 @@ import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
 
+import com.gta9999999.arcane.game.DebrisParticle;
+import com.gta9999999.arcane.game.DestructibleProp;
 import com.gta9999999.arcane.game.GameEngine;
 import com.gta9999999.arcane.game.GameState;
 import com.gta9999999.arcane.game.Mission;
@@ -13,18 +15,21 @@ import com.gta9999999.arcane.game.Outfit;
 import com.gta9999999.arcane.game.Particle;
 import com.gta9999999.arcane.game.Player;
 import com.gta9999999.arcane.game.Projectile;
+import com.gta9999999.arcane.game.Property;
+import com.gta9999999.arcane.game.RobberySpot;
 import com.gta9999999.arcane.game.Vehicle;
+import com.gta9999999.arcane.game.WeaponType;
 import com.gta9999999.arcane.game.WorldMap;
+import com.gta9999999.arcane.game.WorldPickup;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 /**
- * Pure-Java OpenGL ES 2.0 real-time 3D renderer for Arcane Vice.
- * Renders the entire fantasy open-world city, vehicles, articulated characters,
- * superpowers, fog, lighting, and sky with zero heavy third-party engines.
- *
- * Coordinate mapping: world (x, y) -> GL (x, 0, y); height -> GL +Y.
+ * Pure-Java OpenGL ES 2.0 real-time 3D renderer for Arcane Vice 3D (v3.0.0).
+ * Renders city skyline, destructible props, pooled 3D debris physics, ground weapon/cash pickups,
+ * Weapon/Clothing Shops, Real Estate, Bank Vaults, articulated 3D characters with helmets/weapons/
+ * kneeling/limping postures, and smooth over-the-shoulder Zoom/Aim camera.
  */
 public class GLRenderer3D implements GLSurfaceView.Renderer {
     public interface FrameCallback {
@@ -35,12 +40,7 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
     private final FrameCallback frameCallback;
 
     private ShaderProgram shader;
-    private Mesh boxMesh;
-    private Mesh planeMesh;
-    private Mesh ringMesh;
-    private Mesh cylMesh;
-    private Mesh coneMesh;
-    private Mesh sphereMesh;
+    private Mesh boxMesh, planeMesh, ringMesh, cylMesh, coneMesh, sphereMesh;
 
     private final float[] projMatrix = new float[16];
     private final float[] viewMatrix = new float[16];
@@ -48,7 +48,6 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
     private final float[] modelMatrix = new float[16];
     private final float[] mvpMatrix = new float[16];
 
-    // Snapshot for thread-safe 3D -> 2D screen label projection in HudOverlayView
     private final float[] hudViewProj = new float[16];
     private final Object matrixLock = new Object();
     private volatile int surfaceWidth = 1280;
@@ -98,34 +97,37 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
         prevNanos = now;
 
         engine.update(dt);
-        if (frameCallback != null) {
-            frameCallback.onFrameUpdated();
-        }
+        if (frameCallback != null) frameCallback.onFrameUpdated();
+
+        // Dynamically tighten FOV when aiming for precision shots on arms/legs/heads!
+        float ratio = (float) surfaceWidth / (float) surfaceHeight;
+        float fov = engine.player.aiming ? 38f : 56f;
+        Matrix.perspectiveM(projMatrix, 0, fov, ratio, 4f, 2800f);
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         shader.use();
 
         setupCamera();
 
-        // Global lighting & twilight-arcane atmospheric fog uniforms
         GLES20.glUniform3f(shader.uLightDir, 0.48f, 0.85f, 0.32f);
         GLES20.glUniform3f(shader.uCamPos, camPosX, camPosY, camPosZ);
         GLES20.glUniform3f(shader.uFogColor, 0.06f, 0.08f, 0.17f);
         GLES20.glUniform1f(shader.uFogStart, 680f);
         GLES20.glUniform1f(shader.uFogEnd, 1850f);
 
-        // Opaque world geometry pass
+        // Opaque world pass
         GLES20.glDisable(GLES20.GL_BLEND);
         drawSkyMoon();
         drawGroundAndRoads();
-        drawFountainAndTailors();
+        drawShopsPropertiesAndRobbery();
         drawBuildings();
         drawTrees();
+        drawDestructibleProps();
+        drawPickups();
+        drawDebris();
         drawVehicles();
         drawNpcs();
-        if (engine.state != GameState.TITLE) {
-            drawPlayer();
-        }
+        if (engine.state != GameState.TITLE) drawPlayer();
         drawProjectiles();
 
         // Translucent glowing FX pass
@@ -153,25 +155,33 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
         float lookX, lookY, lookZ;
         if (engine.state == GameState.TITLE) {
             float a = engine.titlePanTime * 0.18f;
-            lookX = 1800f;
-            lookY = 38f;
-            lookZ = 1800f;
+            lookX = 1800f; lookY = 38f; lookZ = 1800f;
             camPosX = 1800f + (float) Math.cos(a) * 440f;
             camPosY = 230f + (float) Math.sin(a * 0.7f) * 35f;
             camPosZ = 1800f + (float) Math.sin(a) * 440f;
+        } else if (engine.player.aiming && engine.player.currentVehicle == null) {
+            // Precision over-the-shoulder Aim / Zoom camera!
+            float yaw = engine.camYaw;
+            float cos = (float) Math.cos(yaw), sin = (float) Math.sin(yaw);
+            float rightX = -sin, rightZ = cos;
+            float recoil = engine.player.recoilKick * 34f;
+            float zoneY = engine.player.aimZone.centerHeight;
+
+            camPosX = engine.player.x - cos * 78f + rightX * 26f + shakeX;
+            camPosY = 58f + engine.player.z * 0.3f + recoil;
+            camPosZ = engine.player.y - sin * 78f + rightZ * 26f + shakeY;
+
+            lookX = engine.player.x + cos * 220f + rightX * 14f;
+            lookY = zoneY + engine.player.z * 0.3f + recoil * 1.4f;
+            lookZ = engine.player.y + sin * 220f + rightZ * 14f;
         } else {
-            float dist;
-            float height;
+            float dist, height;
             if (engine.cameraMode == 1) {
-                // Action close 3D chase
                 dist = engine.player.currentVehicle != null ? 175f : 125f;
                 height = engine.player.currentVehicle != null ? 86f : 72f;
             } else if (engine.cameraMode == 2) {
-                // High GTA 3D overview
-                dist = 320f;
-                height = 380f;
+                dist = 320f; height = 380f;
             } else {
-                // Default balanced 3D chase camera
                 dist = engine.player.currentVehicle != null ? 225f : 185f;
                 height = engine.player.currentVehicle != null ? 118f : 112f;
             }
@@ -186,21 +196,13 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
             camPosZ = engine.camY - (float) Math.sin(yaw) * dist + shakeY;
         }
 
-        Matrix.setLookAtM(viewMatrix, 0,
-                camPosX, camPosY, camPosZ,
-                lookX, lookY, lookZ,
-                0f, 1f, 0f);
+        Matrix.setLookAtM(viewMatrix, 0, camPosX, camPosY, camPosZ, lookX, lookY, lookZ, 0f, 1f, 0f);
         Matrix.multiplyMM(viewProjMatrix, 0, projMatrix, 0, viewMatrix, 0);
-
         synchronized (matrixLock) {
             System.arraycopy(viewProjMatrix, 0, hudViewProj, 0, 16);
         }
     }
 
-    /**
-     * Thread-safe projection from simulation coordinates (wx, wy, height) to 2D screen pixels.
-     * Returns true if the point is in front of the camera and visible.
-     */
     public boolean projectToScreen(float wx, float wy, float height, float[] outXY) {
         float[] vp = new float[16];
         synchronized (matrixLock) {
@@ -218,96 +220,69 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
         return true;
     }
 
-    // =========================================================
-    // Draw Helpers
-    // =========================================================
-
     private void drawMesh(Mesh mesh, float tx, float ty, float tz,
                           float rotYDeg, float sx, float sy, float sz,
                           int argb, float alpha, float emissive) {
         Matrix.setIdentityM(modelMatrix, 0);
         Matrix.translateM(modelMatrix, 0, tx, ty, tz);
-        if (rotYDeg != 0f) {
-            Matrix.rotateM(modelMatrix, 0, rotYDeg, 0f, 1f, 0f);
-        }
+        if (rotYDeg != 0f) Matrix.rotateM(modelMatrix, 0, rotYDeg, 0f, 1f, 0f);
         Matrix.scaleM(modelMatrix, 0, sx, sy, sz);
         Matrix.multiplyMM(mvpMatrix, 0, viewProjMatrix, 0, modelMatrix, 0);
 
         GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, modelMatrix, 0);
         GLES20.glUniformMatrix4fv(shader.uMVPMatrix, 1, false, mvpMatrix, 0);
-        GLES20.glUniform4f(shader.uColor,
-                Color.red(argb) / 255f,
-                Color.green(argb) / 255f,
-                Color.blue(argb) / 255f,
-                alpha);
+        GLES20.glUniform4f(shader.uColor, Color.red(argb) / 255f, Color.green(argb) / 255f, Color.blue(argb) / 255f, alpha);
         GLES20.glUniform1f(shader.uEmissive, emissive);
         mesh.draw();
     }
 
     private boolean inRange(float wx, float wy) {
-        float dx = wx - camPosX;
-        float dz = wy - camPosZ;
+        float dx = wx - camPosX, dz = wy - camPosZ;
         return dx * dx + dz * dz <= CULL_DIST_SQ;
     }
 
     private void drawSkyMoon() {
         sphereMesh.bind(shader);
-        // Glowing arcane moon hovering on the northern horizon
         drawMesh(sphereMesh, camPosX + 420f, 680f, camPosZ - 1150f, 0f, 140f, 140f, 140f, 0xFFBAE6FD, 1f, 1f);
         drawMesh(sphereMesh, camPosX + 420f, 680f, camPosZ - 1150f, 0f, 170f, 170f, 170f, 0xFF38BDF8, 1f, 0.7f);
     }
 
     private void drawGroundAndRoads() {
         planeMesh.bind(shader);
-        // City base pavement
         drawMesh(planeMesh, WorldMap.WORLD_SIZE * 0.5f, 0f, WorldMap.WORLD_SIZE * 0.5f,
                 0f, WorldMap.WORLD_SIZE, 1f, WorldMap.WORLD_SIZE, 0xFF1F263B, 1f, 0f);
 
-        // Emerald Park lawns
         for (WorldMap.ParkZone pz : engine.world.parkZones) {
-            drawMesh(planeMesh, pz.x + pz.w * 0.5f, 0.4f, pz.y + pz.h * 0.5f,
-                    0f, pz.w, 1f, pz.h, 0xFF166534, 1f, 0f);
+            drawMesh(planeMesh, pz.x + pz.w * 0.5f, 0.4f, pz.y + pz.h * 0.5f, 0f, pz.w, 1f, pz.h, 0xFF166534, 1f, 0f);
         }
 
-        // Raised sidewalks
-        float rw = WorldMap.ROAD_WIDTH;
-        float sw = WorldMap.SIDEWALK_WIDTH;
-        float corridor = rw + sw * 2f;
+        float rw = WorldMap.ROAD_WIDTH, sw = WorldMap.SIDEWALK_WIDTH, corridor = rw + sw * 2f;
         for (float rc : WorldMap.ROAD_CENTERS) {
             drawMesh(planeMesh, WorldMap.WORLD_SIZE * 0.5f, 0.5f, rc, 0f, WorldMap.WORLD_SIZE, 1f, corridor, 0xFF3B435B, 1f, 0f);
             drawMesh(planeMesh, rc, 0.5f, WorldMap.WORLD_SIZE * 0.5f, 0f, corridor, 1f, WorldMap.WORLD_SIZE, 0xFF3B435B, 1f, 0f);
         }
-
-        // Asphalt roads
         for (float rc : WorldMap.ROAD_CENTERS) {
             drawMesh(planeMesh, WorldMap.WORLD_SIZE * 0.5f, 0.8f, rc, 0f, WorldMap.WORLD_SIZE, 1f, rw, 0xFF151924, 1f, 0f);
             drawMesh(planeMesh, rc, 0.8f, WorldMap.WORLD_SIZE * 0.5f, 0f, rw, 1f, WorldMap.WORLD_SIZE, 0xFF151924, 1f, 0f);
         }
-
-        // Gold road lane dashes near camera
         for (float rc : WorldMap.ROAD_CENTERS) {
             for (float x = 180f; x < WorldMap.WORLD_SIZE - 180f; x += 96f) {
-                if (!inRange(x, rc)) continue;
-                drawMesh(planeMesh, x, 1.1f, rc, 0f, 38f, 1f, 5f, 0xFFFFD166, 1f, 0.65f);
+                if (inRange(x, rc)) drawMesh(planeMesh, x, 1.1f, rc, 0f, 38f, 1f, 5f, 0xFFFFD166, 1f, 0.65f);
             }
             for (float z = 180f; z < WorldMap.WORLD_SIZE - 180f; z += 96f) {
-                if (!inRange(rc, z)) continue;
-                drawMesh(planeMesh, rc, 1.1f, z, 0f, 5f, 1f, 38f, 0xFFFFD166, 1f, 0.65f);
+                if (inRange(rc, z)) drawMesh(planeMesh, rc, 1.1f, z, 0f, 5f, 1f, 38f, 0xFFFFD166, 1f, 0.65f);
             }
         }
-
-        // Glowing outer city boundary walls
         boxMesh.bind(shader);
-        float b = 52f;
-        float span = WorldMap.WORLD_SIZE - b * 2f;
+        float b = 52f, span = WorldMap.WORLD_SIZE - b * 2f;
         drawMesh(boxMesh, WorldMap.WORLD_SIZE * 0.5f, 14f, b, 0f, span, 28f, 10f, 0xFF38BDF8, 1f, 0.55f);
         drawMesh(boxMesh, WorldMap.WORLD_SIZE * 0.5f, 14f, WorldMap.WORLD_SIZE - b, 0f, span, 28f, 10f, 0xFF38BDF8, 1f, 0.55f);
         drawMesh(boxMesh, b, 14f, WorldMap.WORLD_SIZE * 0.5f, 0f, 10f, 28f, span, 0xFF38BDF8, 1f, 0.55f);
         drawMesh(boxMesh, WorldMap.WORLD_SIZE - b, 14f, WorldMap.WORLD_SIZE * 0.5f, 0f, 10f, 28f, span, 0xFF38BDF8, 1f, 0.55f);
     }
 
-    private void drawFountainAndTailors() {
-        // Central Arcane Monument at (1800, 1800)
+    private void drawShopsPropertiesAndRobbery() {
+        // Central Arcane Fountain Monument
         if (inRange(1800f, 1800f)) {
             cylMesh.bind(shader);
             drawMesh(cylMesh, 1800f, 5f, 1800f, 0f, 150f, 10f, 150f, 0xFF334155, 1f, 0f);
@@ -319,50 +294,143 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
             drawMesh(ringMesh, 1800f, 13f, 1800f, 0f, 118f, 1f, 118f, 0xFFFFD166, 1f, 0.85f);
         }
 
-        // 3 Tailor Shops (Glowing magenta portals for disguise change)
+        // Clothing Shops (magenta portal arches)
         for (WorldMap.TailorShop s : engine.world.tailorShops) {
             if (!inRange(s.x, s.y)) continue;
             float p = 0.92f + 0.08f * (float) Math.sin(engine.worldTime * 4f);
             ringMesh.bind(shader);
             drawMesh(ringMesh, s.x, 3f, s.y, 0f, s.radius * p, 1f, s.radius * p, 0xFFC084FC, 1f, 0.9f);
             boxMesh.bind(shader);
-            // Two portal pillars + arch
             drawMesh(boxMesh, s.x - 36f, 26f, s.y, 0f, 8f, 52f, 8f, 0xFFA855F7, 1f, 0.6f);
             drawMesh(boxMesh, s.x + 36f, 26f, s.y, 0f, 8f, 52f, 8f, 0xFFA855F7, 1f, 0.6f);
-            drawMesh(boxMesh, s.x, 52f, s.y, 0f, 84f, 8f, 10f, 0xFFF5D0FE, 1f, 0.8f);
+            drawMesh(boxMesh, s.x, 52f, s.y, 0f, 84f, 8f, 10f, 0xFFF5D0FE, 1f, 0.85f);
+        }
+
+        // Weapon Shops (gold/amber portal arches)
+        for (WorldMap.WeaponShop ws : engine.world.weaponShops) {
+            if (!inRange(ws.x, ws.y)) continue;
+            float p = 0.92f + 0.08f * (float) Math.sin(engine.worldTime * 4.5f);
+            ringMesh.bind(shader);
+            drawMesh(ringMesh, ws.x, 3f, ws.y, 0f, ws.radius * p, 1f, ws.radius * p, 0xFFF59E0B, 1f, 0.9f);
+            boxMesh.bind(shader);
+            drawMesh(boxMesh, ws.x - 34f, 26f, ws.y, 0f, 8f, 52f, 8f, 0xFFEA580C, 1f, 0.6f);
+            drawMesh(boxMesh, ws.x + 34f, 26f, ws.y, 0f, 8f, 52f, 8f, 0xFFEA580C, 1f, 0.6f);
+            drawMesh(boxMesh, ws.x, 52f, ws.y, 0f, 80f, 8f, 10f, 0xFFFEF08A, 1f, 0.85f);
+        }
+
+        // Purchasable Real Estate Properties (green if owned Safe Zone, cyan/gold if for sale)
+        for (Property pr : engine.properties) {
+            if (!inRange(pr.x, pr.y)) continue;
+            int col = pr.owned ? 0xFF22C55E : 0xFFFFD166;
+            ringMesh.bind(shader);
+            drawMesh(ringMesh, pr.x, 2.8f, pr.y, 0f, pr.radius, 1f, pr.radius, col, 1f, 0.9f);
+            boxMesh.bind(shader);
+            drawMesh(boxMesh, pr.x, 32f, pr.y - 34f, 0f, 48f, 22f, 10f, pr.owned ? 0xFF15803D : 0xFFB45309, 1f, 0.4f);
+            sphereMesh.bind(shader);
+            drawMesh(sphereMesh, pr.x, 58f + (float) Math.sin(engine.worldTime * 3.5f) * 4f, pr.y - 34f,
+                    0f, 14f, 14f, 14f, col, 1f, 1f);
+        }
+
+        // Robbery Spots (Bank Vaults & Cash Registers)
+        for (RobberySpot rs : engine.robberySpots) {
+            if (!inRange(rs.x, rs.y)) continue;
+            int col = rs.isAvailable() ? 0xFFEF4444 : 0xFF475569;
+            ringMesh.bind(shader);
+            drawMesh(ringMesh, rs.x, 2.5f, rs.y, 0f, rs.radius, 1f, rs.radius, col, 1f, 0.85f);
+            boxMesh.bind(shader);
+            float hgt = rs.isBank ? 36f : 18f;
+            float wid = rs.isBank ? 30f : 20f;
+            drawMesh(boxMesh, rs.x - 22f, hgt * 0.5f, rs.y, 0f, wid, hgt, wid,
+                    rs.isAvailable() ? 0xFFD97706 : 0xFF334155, 1f, rs.isAvailable() ? 0.45f : 0f);
+        }
+    }
+
+    private void drawDestructibleProps() {
+        for (int i = 0; i < engine.props.size(); i++) {
+            DestructibleProp dp = engine.props.get(i);
+            if (!dp.intact || !inRange(dp.x, dp.y)) continue;
+            int col = dp.hitFlashTimer > 0f ? 0xFFFFFFFF : dp.kind.color;
+
+            switch (dp.kind) {
+                case BARREL:
+                    cylMesh.bind(shader);
+                    drawMesh(cylMesh, dp.x, dp.kind.h * 0.5f, dp.y, 0f, dp.kind.w, dp.kind.h, dp.kind.d, col, 1f, 0.12f);
+                    drawMesh(cylMesh, dp.x, dp.kind.h * 0.5f, dp.y, 0f, dp.kind.w + 2f, 5f, dp.kind.d + 2f, 0xFFFACC15, 1f, 0.7f);
+                    break;
+                case HYDRANT:
+                    cylMesh.bind(shader);
+                    drawMesh(cylMesh, dp.x, dp.kind.h * 0.5f, dp.y, 0f, dp.kind.w, dp.kind.h, dp.kind.d, col, 1f, 0.1f);
+                    sphereMesh.bind(shader);
+                    drawMesh(sphereMesh, dp.x, dp.kind.h + 3f, dp.y, 0f, 12f, 10f, 12f, 0xFFFCA5A5, 1f, 0.1f);
+                    break;
+                case LAMP:
+                    cylMesh.bind(shader);
+                    drawMesh(cylMesh, dp.x, dp.kind.h * 0.5f, dp.y, 0f, 7f, dp.kind.h, 7f, 0xFF334155, 1f, 0f);
+                    sphereMesh.bind(shader);
+                    drawMesh(sphereMesh, dp.x, dp.kind.h + 4f, dp.y, 0f, 16f, 16f, 16f, 0xFFFEF08A, 1f, 1f);
+                    break;
+                case GLASS:
+                    boxMesh.bind(shader);
+                    drawMesh(boxMesh, dp.x, dp.kind.h * 0.5f, dp.y, dp.rotDeg, dp.kind.w, dp.kind.h, dp.kind.d, col, 1f, 0.55f);
+                    break;
+                default:
+                    boxMesh.bind(shader);
+                    drawMesh(boxMesh, dp.x, dp.kind.h * 0.5f, dp.y, dp.rotDeg, dp.kind.w, dp.kind.h, dp.kind.d, col, 1f, 0f);
+                    break;
+            }
+        }
+    }
+
+    private void drawPickups() {
+        for (WorldPickup pk : engine.pickups) {
+            if (!pk.active || !inRange(pk.x, pk.y)) continue;
+            float bob = (float) Math.sin(pk.bobPhase) * 4f;
+            float py = pk.z + 8f + bob;
+            ringMesh.bind(shader);
+            drawMesh(ringMesh, pk.x, 2.5f, pk.y, engine.worldTime * 80f, 20f, 1f, 20f, pk.getColor(), 1f, 0.9f);
+            boxMesh.bind(shader);
+            if (pk.kind == WorldPickup.Kind.WEAPON) {
+                drawMesh(boxMesh, pk.x, py, pk.y, engine.worldTime * 110f, 26f, 7f, 9f, pk.getColor(), 1f, 0.7f);
+            } else if (pk.kind == WorldPickup.Kind.CASH) {
+                drawMesh(boxMesh, pk.x, py, pk.y, engine.worldTime * 90f, 18f, 8f, 12f, 0xFF22C55E, 1f, 0.75f);
+            } else if (pk.kind == WorldPickup.Kind.MEDKIT) {
+                drawMesh(boxMesh, pk.x, py, pk.y, engine.worldTime * 90f, 18f, 14f, 14f, 0xFFFFFFFF, 1f, 0.45f);
+                drawMesh(boxMesh, pk.x, py, pk.y, engine.worldTime * 90f, 20f, 5f, 16f, 0xFFEF4444, 1f, 0.8f);
+            } else {
+                drawMesh(boxMesh, pk.x, py, pk.y, engine.worldTime * 90f, 16f, 12f, 12f, 0xFFFACC15, 1f, 0.65f);
+            }
+        }
+    }
+
+    private void drawDebris() {
+        boxMesh.bind(shader);
+        for (DebrisParticle d : engine.debrisPool) {
+            if (!d.active || !inRange(d.x, d.y)) continue;
+            float fade = Math.min(1f, d.life / 0.8f);
+            drawMesh(boxMesh, d.x, d.z, d.y, d.rotDeg, d.sx * fade, d.sy * fade, d.sz * fade,
+                    d.color, 1f, d.emissive ? 0.75f : 0f);
         }
     }
 
     private void drawBuildings() {
         for (int i = 0; i < engine.world.buildings.size(); i++) {
             WorldMap.Building b = engine.world.buildings.get(i);
-            float cx = b.x + b.w * 0.5f;
-            float cz = b.y + b.h * 0.5f;
+            float cx = b.x + b.w * 0.5f, cz = b.y + b.h * 0.5f;
             if (!inRange(cx, cz)) continue;
-
-            // True 3D extruded skyscraper height
             float bh = b.height * 4.4f;
-
             boxMesh.bind(shader);
-            // Main tower body
             drawMesh(boxMesh, cx, bh * 0.5f, cz, 0f, b.w, bh, b.h, b.wallColor, 1f, 0f);
-
-            // Illuminated horizontal window strips (instant vice-city night skyline glow!)
             for (float wy = 28f; wy < bh - 20f; wy += 36f) {
                 drawMesh(boxMesh, cx, wy, cz, 0f, b.w + 2.5f, 8f, b.h + 2.5f,
                         b.hasRune ? 0xFF67E8F9 : 0xFFFDE68A, 1f, 0.82f);
             }
-
-            // Roof cap & trim cornice
             drawMesh(boxMesh, cx, bh + 5f, cz, 0f, b.w + 8f, 10f, b.h + 8f, b.roofColor, 1f, 0.08f);
             drawMesh(boxMesh, cx, bh + 11f, cz, 0f, b.w + 11f, 3f, b.h + 11f, b.trimColor, 1f, 0.65f);
-
-            // Mage Tower pointed crystal spire
             if (b.isTower) {
                 coneMesh.bind(shader);
                 float spH = 88f;
-                drawMesh(coneMesh, cx, bh + 12f + spH * 0.5f, cz, 0f, Math.min(b.w, b.h) * 0.56f, spH,
-                        Math.min(b.w, b.h) * 0.56f, b.roofColor, 1f, 0.15f);
+                drawMesh(coneMesh, cx, bh + 12f + spH * 0.5f, cz, 0f,
+                        Math.min(b.w, b.h) * 0.56f, spH, Math.min(b.w, b.h) * 0.56f, b.roofColor, 1f, 0.15f);
                 sphereMesh.bind(shader);
                 drawMesh(sphereMesh, cx, bh + 18f + spH, cz, 0f, 16f, 16f, 16f, b.trimColor, 1f, 0.95f);
             }
@@ -386,40 +454,28 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
             if (!inRange(v.x, v.y)) continue;
             float deg = (float) -Math.toDegrees(v.angle);
             float baseY = 8f + v.zHeight;
-            float len = v.type.length;
-            float wid = v.type.width;
+            float len = v.type.length, wid = v.type.width;
             int body = v.wrecked ? 0xFF334155 : v.bodyColor;
 
-            // Chassis
             boxMesh.bind(shader);
             drawMesh(boxMesh, v.x, baseY + 6f, v.y, deg, len, 16f, wid, body, 1f, 0f);
-            // Cabin / Roof
             float cabH = v.type == Vehicle.Type.VAN ? 20f : 14f;
             float cabL = v.type == Vehicle.Type.VAN ? len * 0.72f : len * 0.48f;
             drawMesh(boxMesh, v.x, baseY + 14f + cabH * 0.5f, v.y, deg, cabL, cabH, wid * 0.86f,
                     v.wrecked ? 0xFF1E293B : 0xFF0F172A, 1f, 0.08f);
-            // Roof accent cap
             drawMesh(boxMesh, v.x, baseY + 15f + cabH, v.y, deg, cabL * 0.88f, 3f, wid * 0.78f,
                     v.wrecked ? 0xFF475569 : v.accentColor, 1f, 0.35f);
 
-            // Headlights & Taillights
-            float cos = (float) Math.cos(v.angle);
-            float sin = (float) Math.sin(v.angle);
-            float rx = -sin * (wid * 0.32f);
-            float rz = cos * (wid * 0.32f);
+            float cos = (float) Math.cos(v.angle), sin = (float) Math.sin(v.angle);
+            float rx = -sin * (wid * 0.32f), rz = cos * (wid * 0.32f);
             if (!v.wrecked) {
-                float fx = v.x + cos * (len * 0.5f);
-                float fz = v.y + sin * (len * 0.5f);
+                float fx = v.x + cos * (len * 0.5f), fz = v.y + sin * (len * 0.5f);
                 drawMesh(boxMesh, fx + rx, baseY + 7f, fz + rz, deg, 4f, 5f, 8f, 0xFFFEF08A, 1f, 1f);
                 drawMesh(boxMesh, fx - rx, baseY + 7f, fz - rz, deg, 4f, 5f, 8f, 0xFFFEF08A, 1f, 1f);
-
-                float bx = v.x - cos * (len * 0.5f);
-                float bz = v.y - sin * (len * 0.5f);
+                float bx = v.x - cos * (len * 0.5f), bz = v.y - sin * (len * 0.5f);
                 drawMesh(boxMesh, bx + rx, baseY + 7f, bz + rz, deg, 4f, 5f, 8f, 0xFFEF4444, 1f, 0.9f);
                 drawMesh(boxMesh, bx - rx, baseY + 7f, bz - rz, deg, 4f, 5f, 8f, 0xFFEF4444, 1f, 0.9f);
             }
-
-            // Police flashing red/blue lightbar
             if (v.isPolice && !v.wrecked) {
                 boolean red = Math.sin(v.sirenPhase) > 0;
                 drawMesh(boxMesh, v.x + rx * 0.45f, baseY + 32f, v.y + rz * 0.45f, deg, 10f, 6f, 10f,
@@ -427,8 +483,6 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
                 drawMesh(boxMesh, v.x - rx * 0.45f, baseY + 32f, v.y - rz * 0.45f, deg, 10f, 6f, 10f,
                         red ? 0xFF38BDF8 : 0xFFEF4444, 1f, 1f);
             }
-
-            // 4 Wheels
             cylMesh.bind(shader);
             for (int side = -1; side <= 1; side += 2) {
                 for (int axle = -1; axle <= 1; axle += 2) {
@@ -447,8 +501,6 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
                     cylMesh.draw();
                 }
             }
-
-            // Ground highlight ring for mission target or nearby hijackable car
             if (v.missionTarget || v == engine.nearbyVehicle) {
                 ringMesh.bind(shader);
                 float p = 52f + (float) Math.sin(engine.worldTime * 6f) * 5f;
@@ -460,43 +512,58 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
 
     private void drawCharacterModel(float x, float zHeight, float y, float angle,
                                     int cloakColor, int trimColor, int hairColor,
-                                    float scale, boolean walking, boolean boss, boolean alphaMode, float alpha) {
+                                    float scale, boolean walking, boolean boss, boolean alphaMode, float alpha,
+                                    boolean hasHelmet, WeaponType weapon, boolean kneeling, boolean limping) {
         float deg = (float) -Math.toDegrees(angle);
-        float bob = walking ? Math.abs((float) Math.sin(engine.worldTime * 11f)) * 3.5f : 0f;
-        float stride = walking ? (float) Math.sin(engine.worldTime * 11f) * 6f : 0f;
-        float cos = (float) Math.cos(angle);
-        float sin = (float) Math.sin(angle);
-        float rx = -sin * 6f * scale;
-        float rz = cos * 6f * scale;
+        float drop = kneeling ? 10f * scale : 0f;
+        float bob = walking ? Math.abs((float) Math.sin(engine.worldTime * (limping ? 6f : 11f))) * (limping ? 6f : 3.5f) : 0f;
+        float stride = walking ? (float) Math.sin(engine.worldTime * (limping ? 6f : 11f)) * (limping ? 3.5f : 6f) : 0f;
+        float cos = (float) Math.cos(angle), sin = (float) Math.sin(angle);
+        float rx = -sin * 6.5f * scale, rz = cos * 6.5f * scale;
 
         boxMesh.bind(shader);
-        // Legs
-        drawMesh(boxMesh, x + rx + cos * stride, zHeight + 9f * scale, y + rz + sin * stride,
-                deg, 7f * scale, 18f * scale, 7f * scale, 0xFF1E293B, alpha, 0f);
-        drawMesh(boxMesh, x - rx - cos * stride, zHeight + 9f * scale, y - rz - sin * stride,
-                deg, 7f * scale, 18f * scale, 7f * scale, 0xFF1E293B, alpha, 0f);
+        // Legs (left & right hitboxes)
+        drawMesh(boxMesh, x + rx + cos * stride, zHeight + (kneeling ? 5f : 9f) * scale, y + rz + sin * stride,
+                deg, 7f * scale, (kneeling ? 10f : 18f) * scale, 7f * scale, 0xFF1E293B, alpha, 0f);
+        drawMesh(boxMesh, x - rx - cos * stride, zHeight + (kneeling ? 7f : 9f) * scale, y - rz - sin * stride,
+                deg, 7f * scale, (kneeling ? 14f : 18f) * scale, 7f * scale, 0xFF1E293B, alpha, 0f);
 
-        // Torso / Cloak
-        drawMesh(boxMesh, x, zHeight + (26f + bob) * scale, y,
+        // Torso
+        drawMesh(boxMesh, x, zHeight + (26f + bob) * scale - drop, y,
                 deg, 16f * scale, 22f * scale, 18f * scale, cloakColor, alpha, alphaMode ? 0.5f : 0.08f);
+        drawMesh(boxMesh, x, zHeight + (34f + bob) * scale - drop, y,
+                deg, 17f * scale, 4f * scale, 19f * scale, trimColor, alpha, 0.45f);
 
-        // Cloak trim belt / collar
-        drawMesh(boxMesh, x, zHeight + (34f + bob) * scale, y,
-                deg, 17f * scale, 4f * scale, 19f * scale, trimColor, alpha, 0.5f);
+        // Arms (distinct hitbox silhouettes!)
+        float armY = zHeight + (29f + bob) * scale - drop;
+        drawMesh(boxMesh, x + rx * 1.65f, armY, y + rz * 1.65f,
+                deg, 6f * scale, 15f * scale, 6f * scale, cloakColor, alpha, 0f);
+        drawMesh(boxMesh, x - rx * 1.65f, armY, y - rz * 1.65f,
+                deg, 6f * scale, 15f * scale, 6f * scale, cloakColor, alpha, 0f);
+
+        // Equipped 3D Weapon in right hand (disappears when disarmed!)
+        if (weapon != null && weapon != WeaponType.FISTS) {
+            float wx = x + rx * 1.6f + cos * 14f * scale;
+            float wz = y + rz * 1.6f + sin * 14f * scale;
+            float wlen = weapon == WeaponType.SNIPER ? 34f : (weapon == WeaponType.ASSAULT ? 24f : (weapon == WeaponType.LAUNCHER ? 28f : (weapon == WeaponType.BAT ? 26f : 14f)));
+            drawMesh(boxMesh, wx, armY + 2f * scale, wz, deg, wlen * scale, 5f * scale, 5f * scale, weapon.color, alpha, 0.45f);
+        }
 
         // Head
         sphereMesh.bind(shader);
-        drawMesh(sphereMesh, x, zHeight + (45f + bob) * scale, y,
-                deg, 15f * scale, 15f * scale, 15f * scale, 0xFFF1C27D, alpha, 0f);
-        // Hair / Hood
-        drawMesh(sphereMesh, x - cos * 1.8f, zHeight + (48f + bob) * scale, y - sin * 1.8f,
-                deg, 15.8f * scale, 11f * scale, 15.8f * scale, hairColor, alpha, 0f);
+        float headY = zHeight + (45f + bob) * scale - drop;
+        drawMesh(sphereMesh, x, headY, y, deg, 15f * scale, 15f * scale, 15f * scale, 0xFFF1C27D, alpha, 0f);
+        drawMesh(sphereMesh, x - cos * 1.8f, headY + 3f * scale, y - sin * 1.8f, deg, 15.8f * scale, 11f * scale, 15.8f * scale, hairColor, alpha, 0f);
 
-        // Boss golden crown spire
+        // Protective 3D Helmet dome (absorbs headshots!)
+        if (hasHelmet) {
+            drawMesh(sphereMesh, x, headY + 4.5f * scale, y, deg, 17.5f * scale, 12.5f * scale, 17.5f * scale, 0xFF94A3B8, alpha, 0.25f);
+        }
+
+        // Boss golden crown
         if (boss) {
             coneMesh.bind(shader);
-            drawMesh(coneMesh, x, zHeight + (60f + bob) * scale, y,
-                    engine.worldTime * 45f, 16f * scale, 18f * scale, 16f * scale, 0xFFFFD166, alpha, 0.9f);
+            drawMesh(coneMesh, x, headY + 15f * scale, y, engine.worldTime * 45f, 16f * scale, 18f * scale, 16f * scale, 0xFFFFD166, alpha, 0.9f);
         }
     }
 
@@ -514,12 +581,15 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
                 continue;
             }
 
-            boolean walking = (n.role != Npc.Role.INFORMANT && n.state != Npc.State.ALERT_CALL);
+            boolean walking = (n.role != Npc.Role.INFORMANT && n.role != Npc.Role.CASHIER && n.state != Npc.State.ALERT_CALL && n.kneelTimer <= 0f);
             float scale = (n.role == Npc.Role.BOSS) ? 1.38f : 1.0f;
+            int body = n.hitFlashTimer > 0f ? 0xFFFFFFFF : n.outfitColor;
             int trim = (n.role == Npc.Role.POLICE) ? 0xFF38BDF8
-                    : (n.role == Npc.Role.BOSS ? 0xFFFFD166 : 0xFFE2E8F0);
-            drawCharacterModel(n.x, 0f, n.y, n.angle, n.outfitColor, trim, n.hairColor,
-                    scale, walking, n.role == Npc.Role.BOSS, false, 1f);
+                    : (n.role == Npc.Role.BOSS ? 0xFFFFD166 : (n.role == Npc.Role.CASHIER ? 0xFF34D399 : 0xFFE2E8F0));
+
+            drawCharacterModel(n.x, 0f, n.y, n.angle, body, trim, n.hairColor, scale, walking,
+                    n.role == Npc.Role.BOSS, false, 1f, n.hasHelmet, n.equippedWeapon,
+                    n.kneelTimer > 0f, n.limping);
 
             if (n.state == Npc.State.MIND_CONTROLLED) {
                 ringMesh.bind(shader);
@@ -534,19 +604,12 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
     private void drawPlayer() {
         Player p = engine.player;
         if (p.currentVehicle != null || p.isInvisible()) return;
-
         Outfit o = p.getOutfit();
         boolean walking = (Math.abs(p.vx) + Math.abs(p.vy)) > 15f;
         int body = p.hitFlashTimer > 0f ? 0xFFFFFFFF : o.cloakColor;
         drawCharacterModel(p.x, p.z, p.y, p.angle, body, o.trimColor, o.hairColor,
-                1.08f, walking, false, false, 1f);
-
-        // Glowing arcane hand orb
-        float hx = p.x + (float) Math.cos(p.angle) * 20f;
-        float hz = p.y + (float) Math.sin(p.angle) * 20f;
-        sphereMesh.bind(shader);
-        float orbSize = p.attackAnimTimer > 0f ? 14f : 8f;
-        drawMesh(sphereMesh, hx, p.z + 32f, hz, 0f, orbSize, orbSize, orbSize, o.trimColor, 1f, 1f);
+                1.08f, walking, false, false, 1f, p.hasHelmet, p.equippedWeapon,
+                false, p.isLimping());
 
         if (p.isSuperSpeed()) {
             ringMesh.bind(shader);
@@ -559,16 +622,15 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
         Outfit o = p.getOutfit();
         boolean walking = (Math.abs(p.vx) + Math.abs(p.vy)) > 15f;
         drawCharacterModel(p.x, p.z, p.y, p.angle, 0xFF67E8F9, o.trimColor, 0xFFBAE6FD,
-                1.08f, walking, false, true, 0.34f);
+                1.08f, walking, false, true, 0.34f, p.hasHelmet, p.equippedWeapon, false, p.isLimping());
     }
 
     private void drawProjectiles() {
         sphereMesh.bind(shader);
         for (Projectile p : engine.projectiles) {
-            float y = p.kind == Projectile.Kind.METEOR
-                    ? Math.max(12f, (p.life / p.maxLife) * 380f)
-                    : 28f;
-            float size = p.kind == Projectile.Kind.METEOR ? p.radius * 2.4f : p.radius * 1.9f;
+            float y = p.kind == Projectile.Kind.METEOR ? Math.max(12f, (p.life / p.maxLife) * 380f) : p.height;
+            float size = p.kind == Projectile.Kind.METEOR ? p.radius * 2.4f
+                    : (p.kind == Projectile.Kind.ROCKET ? 16f : (p.kind == Projectile.Kind.BULLET ? 9f : p.radius * 1.9f));
             drawMesh(sphereMesh, p.x, y, p.y, 0f, size, size, size, p.color, 1f, 1f);
             if (p.kind == Projectile.Kind.METEOR) {
                 ringMesh.bind(shader);
@@ -585,7 +647,6 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
         float pulse = 0.7f + 0.3f * (float) Math.sin(engine.worldTime * 5f);
         ringMesh.bind(shader);
         drawMesh(ringMesh, s.targetX, 3.2f, s.targetY, 0f, 70f * pulse, 1f, 70f * pulse, 0xFFFFD166, 0.85f, 1f);
-        // Tall vertical golden sky pillar visible over skyscrapers!
         cylMesh.bind(shader);
         drawMesh(cylMesh, s.targetX, 220f, s.targetY, 0f, 22f * pulse, 440f, 22f * pulse, 0xFFFFD166, 0.24f, 1f);
     }
@@ -611,8 +672,7 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
             float mx = (engine.player.x + v.x) * 0.5f;
             float my = (28f + v.zHeight + 18f) * 0.5f;
             float mz = (engine.player.y + v.y) * 0.5f;
-            float dx = v.x - engine.player.x;
-            float dz = v.y - engine.player.y;
+            float dx = v.x - engine.player.x, dz = v.y - engine.player.y;
             float len = (float) Math.sqrt(dx * dx + dz * dz);
             float deg = (float) -Math.toDegrees(Math.atan2(dz, dx));
             drawMesh(boxMesh, mx, my, mz, deg, len, 6f, 6f, 0xFFC084FC, 0.78f, 1f);

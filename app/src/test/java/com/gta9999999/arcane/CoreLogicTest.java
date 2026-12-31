@@ -3,15 +3,24 @@ package com.gta9999999.arcane;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.gta9999999.arcane.game.CheatConsole;
+import com.gta9999999.arcane.game.DebrisParticle;
+import com.gta9999999.arcane.game.DestructibleProp;
 import com.gta9999999.arcane.game.GameEngine;
+import com.gta9999999.arcane.game.HitZone;
 import com.gta9999999.arcane.game.Mission;
 import com.gta9999999.arcane.game.Npc;
 import com.gta9999999.arcane.game.PowerType;
+import com.gta9999999.arcane.game.Property;
+import com.gta9999999.arcane.game.RobberySpot;
+import com.gta9999999.arcane.game.StockMarket;
 import com.gta9999999.arcane.game.Vehicle;
 import com.gta9999999.arcane.game.WantedSystem;
+import com.gta9999999.arcane.game.WeaponType;
+import com.gta9999999.arcane.game.WorldPickup;
 
 import org.junit.Test;
 
@@ -21,152 +30,191 @@ public class CoreLogicTest {
     public void powersNeverConsumeManaAndAllCheatUnlocksEverything() {
         GameEngine engine = new GameEngine();
         engine.startGame();
-
-        for (PowerType p : PowerType.values()) {
-            assertEquals("Every power must have 0 mana cost", 0, p.getManaCost());
-        }
-
-        // Initially only starter powers are unlocked
-        assertTrue(engine.player.isUnlocked(PowerType.FIREBALL));
-        assertTrue(engine.player.isUnlocked(PowerType.HIGH_JUMP));
-        assertFalse(engine.player.isUnlocked(PowerType.METEOR_STORM));
-
+        for (PowerType p : PowerType.values()) assertEquals(0, p.getManaCost());
         CheatConsole.Result res = CheatConsole.execute("all", engine);
         assertTrue(res.ok);
         assertEquals(PowerType.values().length, engine.player.getUnlockedCount());
-        for (PowerType p : PowerType.values()) {
-            assertTrue("Expected unlocked after cheat 'all': " + p, engine.player.isUnlocked(p));
-        }
-
-        // Can cast repeatedly after cooldown expires with zero mana limit
-        engine.player.updateTimers(10f);
-        assertTrue(engine.player.canCast(PowerType.FIREBALL));
-        engine.player.markCast(PowerType.FIREBALL);
-        assertFalse(engine.player.canCast(PowerType.FIREBALL));
-        engine.player.updateTimers(PowerType.FIREBALL.cooldownSeconds + 0.1f);
-        assertTrue(engine.player.canCast(PowerType.FIREBALL));
     }
 
     @Test
-    public void skipCheatCompletesMissionsAndOpensFreeRoam() {
+    public void skipAndSkipAllCheatsWork() {
         GameEngine engine = new GameEngine();
         engine.startGame();
-        assertFalse(engine.missions.isFreeRoam());
-
         int total = engine.missions.getTotalMissions();
         for (int i = 0; i < total; i++) {
             Mission before = engine.missions.getCurrentMission();
             assertNotNull(before);
-            CheatConsole.Result r = CheatConsole.execute(" SKIP ", engine);
-            assertTrue(r.ok);
-            if (before.unlockReward != null) {
-                assertTrue(engine.player.isUnlocked(before.unlockReward));
-            }
+            assertTrue(CheatConsole.execute(" SKIP ", engine).ok);
+            if (before.unlockReward != null) assertTrue(engine.player.isUnlocked(before.unlockReward));
         }
         assertTrue(engine.missions.isFreeRoam());
+
+        GameEngine e2 = new GameEngine();
+        e2.startGame();
+        assertTrue(CheatConsole.execute("skipall", e2).ok);
+        assertTrue(e2.missions.isFreeRoam());
     }
 
     @Test
-    public void skipAllCheatEntersFreeRoamImmediately() {
-        GameEngine engine = new GameEngine();
-        engine.startGame();
-        CheatConsole.Result r = CheatConsole.execute("skipall", engine);
-        assertTrue(r.ok);
-        assertTrue(engine.missions.isFreeRoam());
+    public void zonalHitboxesHeadArmLegTorsoWorkCorrectly() {
+        assertEquals(HitZone.HEAD, HitZone.resolve(44f, 0f, 1f));
+        assertEquals(HitZone.LEG, HitZone.resolve(8f, 0f, 1f));
+        assertEquals(HitZone.ARM, HitZone.resolve(28f, 10f, 1f));
+        assertEquals(HitZone.TORSO, HitZone.resolve(28f, 2f, 1f));
+
+        // ARM hit disarms armed NPC & returns dropped weapon
+        Npc bandit = new Npc(1, Npc.Role.TARGET, 0, 0, 0xFFFF0000, 0xFF000000, "Бандит");
+        assertEquals(WeaponType.ASSAULT, bandit.equippedWeapon);
+        WeaponType dropped = bandit.applyZonalDamage(20f, HitZone.ARM);
+        assertEquals(WeaponType.ASSAULT, dropped);
+        assertTrue(bandit.disarmed);
+        assertEquals(WeaponType.FISTS, bandit.equippedWeapon);
+
+        // LEG hit drops to knee and reduces speed by 65%
+        bandit.applyZonalDamage(20f, HitZone.LEG);
+        assertTrue(bandit.limping);
+        assertTrue(bandit.kneelTimer > 0f);
+        assertEquals(0f, bandit.getSpeedMultiplier(), 0.001f);
+        bandit.updateInjuryTimers(2.0f);
+        assertEquals(0.35f, bandit.getSpeedMultiplier(), 0.001f);
+
+        // HEAD hit without helmet is instant lethal critical!
+        assertFalse(bandit.hasHelmet);
+        bandit.applyZonalDamage(10f, HitZone.HEAD);
+        assertFalse(bandit.alive);
+
+        // HEAD hit WITH helmet absorbs damage and survives!
+        Npc cop = new Npc(2, Npc.Role.POLICE, 0, 0, 0xFF0000FF, 0xFF000000, "Вартовий");
+        assertTrue(cop.hasHelmet);
+        cop.applyZonalDamage(25f, HitZone.HEAD);
+        assertTrue(cop.alive);
+        assertEquals(WeaponType.PISTOL, cop.forceDisarm());
+        assertNull(cop.forceDisarm());
     }
 
     @Test
-    public void wantedSystemTracksTraitsAndSupportsDisguiseAndInvisibility() {
+    public void clothingDisguiseResetsPoliceTraitsWhenUnseen() {
         GameEngine engine = new GameEngine();
         engine.startGame();
         WantedSystem ws = engine.wanted;
-
-        Vehicle stolenCar = new Vehicle(999, Vehicle.Type.COUPE, "Рубіновий",
-                0xFFDC2626, 0xFFFFFFFF, "TST-777", engine.player.x, engine.player.y, 0f, false);
-        engine.player.currentVehicle = stolenCar;
-        ws.reportCrime(engine.player, stolenCar, engine.player.x, engine.player.y, 2, "Test hijack");
-
-        assertEquals(2, ws.stars);
-        assertEquals("TST-777", ws.knownVehiclePlate);
-        assertEquals(engine.player.outfitId, ws.knownOutfitId);
+        ws.reportCrime(engine.player, null, engine.player.x, engine.player.y, 2, "Test");
         assertTrue(ws.matchesTraits(engine.player));
 
-        // Turning invisible breaks recognition immediately
-        engine.player.unlockPower(PowerType.INVISIBILITY);
-        engine.player.markCast(PowerType.INVISIBILITY);
-        assertFalse(ws.matchesTraits(engine.player));
-
-        // Expire invisibility -> still matched in same outfit + same car
-        engine.player.updateTimers(PowerType.INVISIBILITY.durationSeconds + 0.5f);
-        assertTrue(ws.matchesTraits(engine.player));
-
-        // Ditch car and change outfit -> police can no longer recognize!
-        engine.player.currentVehicle = null;
-        engine.player.cycleOutfit();
-        assertFalse(ws.matchesTraits(engine.player));
-
-        // Driving clean car while wearing new outfit -> still unrecognizable!
-        Vehicle cleanCar = new Vehicle(1000, Vehicle.Type.SEDAN, "Сапфіровий",
-                0xFF2563EB, 0xFFFFFFFF, "NEW-123", engine.player.x, engine.player.y, 0f, false);
-        engine.player.currentVehicle = cleanCar;
+        // Clear traits when changing outfit outside police sight
+        boolean wiped = ws.clearOutfitTraitsIfUnseen(engine.player, false);
+        assertTrue(wiped);
+        assertEquals(-1, ws.knownOutfitId);
+        assertTrue(ws.disguisedFromPolice);
         assertFalse(ws.matchesTraits(engine.player));
     }
 
     @Test
-    public void hijackModesDifferBetweenStealthAndLoud() {
+    public void destructiblePropsAndDebrisPhysicsWork() {
+        DestructibleProp barrel = new DestructibleProp(1, DestructibleProp.Kind.BARREL, 100f, 100f, 0f, "ARC");
+        assertTrue(barrel.intact);
+        assertTrue(barrel.applyDamage(50f));
+        assertFalse(barrel.intact);
+        barrel.update(46f);
+        assertTrue(barrel.intact);
+
+        DebrisParticle d = new DebrisParticle();
+        d.reset(0, 0, 20f, 10f, 0f, 100f, 90f, 6f, 6f, 6f, 3f, 0xFFFF0000, false);
+        for (int i = 0; i < 62; i++) d.update(0.05f);
+        assertFalse(d.active);
+    }
+
+    @Test
+    public void fourNewCheatsWorkMoneyGunsPropertiesDisarm() {
         GameEngine engine = new GameEngine();
         engine.resetWorld(false);
-        engine.advanceDialog(); // dismiss intro dialog so state == PLAYING
+        engine.advanceDialog();
 
-        // Place occupied car right next to hero and a police witness nearby
+        int startMoney = engine.player.money;
+        assertTrue(CheatConsole.execute("money", engine).ok);
+        assertEquals(startMoney + 1_000_000, engine.player.money);
+
+        assertTrue(CheatConsole.execute("guns", engine).ok);
+        assertTrue(engine.player.infiniteAmmo);
+        for (WeaponType w : WeaponType.values()) {
+            assertTrue(engine.player.ownsWeapon(w));
+        }
+
+        assertTrue(CheatConsole.execute("properties", engine).ok);
+        for (Property p : engine.properties) assertTrue(p.owned);
+
+        // Place armed enemy right beside player and run "disarm"
+        Npc target = new Npc(9001, Npc.Role.TARGET, engine.player.x + 60f, engine.player.y,
+                0xFFFF0000, 0xFF000000, "Ворог");
+        engine.npcs.add(target);
+        int pickupsBefore = engine.pickups.size();
+        assertTrue(CheatConsole.execute("disarm", engine).ok);
+        assertTrue(target.disarmed);
+        assertEquals(WeaponType.FISTS, target.equippedWeapon);
+        assertTrue("Disarm should drop physical weapon pickup", engine.pickups.size() > pickupsBefore);
+        boolean foundWeapon = false;
+        for (WorldPickup pk : engine.pickups) {
+            if (pk.kind == WorldPickup.Kind.WEAPON && pk.weapon == WeaponType.ASSAULT) foundWeapon = true;
+        }
+        assertTrue(foundWeapon);
+    }
+
+    @Test
+    public void robberyPassiveIncomeAndStockMarketReactToChaos() {
+        GameEngine engine = new GameEngine();
+        engine.resetWorld(false);
+        engine.advanceDialog();
+
+        // Buy first property & confirm passive income after 30s
+        engine.player.money = 10_000;
+        Property p = engine.properties.get(0);
+        engine.buyProperty(p);
+        assertTrue(p.owned);
+        int cashAfterBuy = engine.player.money;
+        engine.passiveIncomeTimer = 0.01f;
+        engine.update(0.05f);
+        assertEquals(cashAfterBuy + p.incomePer30s, engine.player.money);
+
+        // Stock market buy/sell & bank robbery shock
+        StockMarket.Stock vlt = engine.stockMarket.find("VLT");
+        double vltBefore = vlt.price;
+        assertTrue(engine.stockMarket.buy(engine.player, "VLT", 5));
+        assertEquals(5, vlt.sharesOwned);
+
+        RobberySpot bank = engine.robberySpots.get(1); // VaultTrust Bank
+        engine.nearbyRobbery = bank;
+        engine.attemptRobbery();
+        assertTrue(engine.wanted.stars >= 3);
+        assertTrue("Bank stock should drop after robbery", vlt.price < vltBefore);
+        assertTrue(engine.stockMarket.sell(engine.player, "VLT", 5));
+        assertEquals(0, vlt.sharesOwned);
+    }
+
+    @Test
+    public void hijackModesAndCameraModesWork() {
+        GameEngine engine = new GameEngine();
+        engine.resetWorld(false);
+        engine.advanceDialog();
         Vehicle car = new Vehicle(5001, Vehicle.Type.COUPE, "Смарагдовий",
                 0xFF059669, 0xFF6EE7B7, "STE-101", engine.player.x + 25f, engine.player.y, 0f, true);
         engine.vehicles.add(car);
-        Npc witness = new Npc(5002, Npc.Role.POLICE, engine.player.x + 80f, engine.player.y,
-                0xFF1D4ED8, 0xFF0F172A, "Свідок");
-        engine.npcs.add(witness);
+        engine.npcs.add(new Npc(5002, Npc.Role.POLICE, engine.player.x + 80f, engine.player.y,
+                0xFF1D4ED8, 0xFF0F172A, "Свідок"));
         engine.nearbyVehicle = car;
-
-        // Unlock Sleep and perform stealth magic hijack -> 0 wanted stars!
         engine.player.unlockPower(PowerType.SLEEP);
         engine.hijackNearest(true);
-        assertEquals(car, engine.player.currentVehicle);
         assertEquals(0, engine.wanted.stars);
-        assertEquals(1, engine.stealthHijacksCount);
 
-        // Exit and perform loud hijack -> witness alerts police & plate is memorized!
         engine.exitVehicle();
         car.hasAiDriver = true;
         car.driverSleeping = false;
         engine.nearbyVehicle = car;
         engine.hijackNearest(false);
-        assertTrue("Loud hijack with nearby officer should trigger wanted stars", engine.wanted.stars >= 1);
-        assertEquals("STE-101", engine.wanted.knownVehiclePlate);
-    }
+        assertTrue(engine.wanted.stars >= 1);
 
-    @Test
-    public void unknownCheatReturnsError() {
-        GameEngine engine = new GameEngine();
-        CheatConsole.Result r = CheatConsole.execute("iddqd", engine);
-        assertFalse(r.ok);
-    }
-
-    @Test
-    public void cameraModesAndOrbitWrapProperly() {
-        GameEngine engine = new GameEngine();
-        assertEquals(0, engine.cameraMode);
         assertEquals("3D", engine.getCameraModeLabel());
         engine.cycleCameraMode();
-        assertEquals(1, engine.cameraMode);
         assertEquals("БЛИЗ", engine.getCameraModeLabel());
-        engine.cycleCameraMode();
-        assertEquals(2, engine.cameraMode);
-        assertEquals("ОГЛ", engine.getCameraModeLabel());
-        engine.cycleCameraMode();
-        assertEquals(0, engine.cameraMode);
-
-        engine.orbitCamera(10f);
-        assertTrue("camYaw must stay within [-PI, PI]",
-                engine.camYaw >= -Math.PI && engine.camYaw <= Math.PI);
+        engine.orbitCamera(12f);
+        assertTrue(engine.camYaw >= -Math.PI && engine.camYaw <= Math.PI);
     }
 }

@@ -180,6 +180,30 @@ public class WantedSystem {
         activelyRecognized = true;
     }
 
+    /**
+     * Called when the player changes clothes at a Clothing Shop.
+     * If not directly spotted by police, clears memorized suspect clothing/appearance traits
+     * so patrolling officers lose track of the hero.
+     */
+    public boolean clearOutfitTraitsIfUnseen(Player player, boolean anyPoliceCanSee) {
+        if (stars <= 0) return false;
+        if (anyPoliceCanSee && !player.isInvisible()) {
+            // Seen changing clothes! Police record the new outfit.
+            Outfit o = player.getOutfit();
+            knownOutfitId = o.id;
+            knownOutfitName = o.name;
+            knownAppearance = o.appearanceTrait;
+            return false;
+        }
+        knownOutfitId = -1;
+        knownOutfitName = null;
+        knownAppearance = null;
+        disguisedFromPolice = true;
+        activelyRecognized = false;
+        searchTimer = Math.min(searchTimer, 6.5f);
+        return true;
+    }
+
     public String getTraitSummary() {
         if (stars <= 0) return "Чисто — не в розшуку";
         StringBuilder sb = new StringBuilder();

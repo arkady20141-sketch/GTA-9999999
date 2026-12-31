@@ -63,6 +63,18 @@ public class WorldMap {
         }
     }
 
+    public static class WeaponShop {
+        public final float x, y, radius;
+        public final String label;
+
+        public WeaponShop(float x, float y, float radius, String label) {
+            this.x = x;
+            this.y = y;
+            this.radius = radius;
+            this.label = label;
+        }
+    }
+
     public static class ParkZone {
         public final float x, y, w, h;
 
@@ -77,6 +89,7 @@ public class WorldMap {
     public final List<Building> buildings = new ArrayList<>();
     public final List<Tree> trees = new ArrayList<>();
     public final List<TailorShop> tailorShops = new ArrayList<>();
+    public final List<WeaponShop> weaponShops = new ArrayList<>();
     public final List<ParkZone> parkZones = new ArrayList<>();
 
     public WorldMap() {
@@ -84,10 +97,15 @@ public class WorldMap {
     }
 
     private void buildCity() {
-        // 3 Tailor Shops (wardrobe / disguise change zones)
-        tailorShops.add(new TailorShop(1560f, 1290f, 52f, "ОБРАЗИ"));
-        tailorShops.add(new TailorShop(840f, 2290f, 52f, "ОБРАЗИ"));
-        tailorShops.add(new TailorShop(2760f, 1560f, 52f, "ОБРАЗИ"));
+        // 3 Clothing Shops (wardrobe / armor / helmet / disguise change zones)
+        tailorShops.add(new TailorShop(1560f, 1290f, 52f, "ОДЯГ"));
+        tailorShops.add(new TailorShop(840f, 2290f, 52f, "ОДЯГ"));
+        tailorShops.add(new TailorShop(2760f, 1560f, 52f, "ОДЯГ"));
+
+        // 3 Weapon Shops (arsenal / ammo zones)
+        weaponShops.add(new WeaponShop(1980f, 1980f, 48f, "ЗБРОЯ"));
+        weaponShops.add(new WeaponShop(1080f, 1620f, 48f, "ЗБРОЯ"));
+        weaponShops.add(new WeaponShop(2520f, 2140f, 48f, "ЗБРОЯ"));
 
         // Green park zones (northeast & southwest blocks)
         parkZones.add(new ParkZone(1920f, 480f, 480f, 480f));
@@ -209,6 +227,17 @@ public class WorldMap {
 
     public TailorShop getNearbyTailorShop(float x, float y) {
         for (TailorShop shop : tailorShops) {
+            float dx = x - shop.x;
+            float dy = y - shop.y;
+            if (dx * dx + dy * dy <= (shop.radius + 26f) * (shop.radius + 26f)) {
+                return shop;
+            }
+        }
+        return null;
+    }
+
+    public WeaponShop getNearbyWeaponShop(float x, float y) {
+        for (WeaponShop shop : weaponShops) {
             float dx = x - shop.x;
             float dy = y - shop.y;
             if (dx * dx + dy * dy <= (shop.radius + 26f) * (shop.radius + 26f)) {
