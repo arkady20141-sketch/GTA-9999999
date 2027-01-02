@@ -46,6 +46,10 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
     private final float[] viewMatrix = new float[16];
     private final float[] viewProjMatrix = new float[16];
     private final float[] modelMatrix = new float[16];
+    private final float[] parentMatrix = new float[16];
+    private final float[] jointMatrix = new float[16];
+    private final float[] localMatrix = new float[16];
+    private final float[] frondMatrix = new float[16];
     private final float[] mvpMatrix = new float[16];
 
     private final float[] hudViewProj = new float[16];
@@ -237,6 +241,45 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
         GLES20.glUniform4f(shader.uColor, Color.red(argb) / 255f, Color.green(argb) / 255f, Color.blue(argb) / 255f, alpha);
         GLES20.glUniform1f(shader.uEmissive, emissive);
         mesh.draw();
+    }
+
+    private void submitMatrix(Mesh mesh, float[] matrix, int argb, float alpha, float emissive) {
+        Matrix.multiplyMM(mvpMatrix, 0, viewProjMatrix, 0, matrix, 0);
+        GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, matrix, 0);
+        GLES20.glUniformMatrix4fv(shader.uMVPMatrix, 1, false, mvpMatrix, 0);
+        GLES20.glUniform4f(shader.uColor, Color.red(argb) / 255f, Color.green(argb) / 255f, Color.blue(argb) / 255f, alpha);
+        GLES20.glUniform1f(shader.uEmissive, emissive);
+        mesh.draw();
+    }
+
+    /**
+     * Draws a mesh strictly in the coordinate frame of {@code parent}, guaranteeing zero drift
+     * or separation at any heading, steering, door-swing, or limb-swing angle.
+     */
+    private void drawPart(Mesh mesh, float[] parent,
+                          float lx, float ly, float lz,
+                          float rotX, float rotY, float rotZ,
+                          float sx, float sy, float sz,
+                          int argb, float alpha, float emissive) {
+        Matrix.setIdentityM(localMatrix, 0);
+        Matrix.translateM(localMatrix, 0, lx, ly, lz);
+        if (rotY != 0f) Matrix.rotateM(localMatrix, 0, rotY, 0f, 1f, 0f);
+        if (rotZ != 0f) Matrix.rotateM(localMatrix, 0, rotZ, 0f, 0f, 1f);
+        if (rotX != 0f) Matrix.rotateM(localMatrix, 0, rotX, 1f, 0f, 0f);
+        Matrix.scaleM(localMatrix, 0, sx, sy, sz);
+        Matrix.multiplyMM(modelMatrix, 0, parent, 0, localMatrix, 0);
+        submitMatrix(mesh, modelMatrix, argb, alpha, emissive);
+    }
+
+    private void buildJoint(float[] out, float[] parent,
+                            float lx, float ly, float lz,
+                            float rotX, float rotY, float rotZ) {
+        Matrix.setIdentityM(localMatrix, 0);
+        Matrix.translateM(localMatrix, 0, lx, ly, lz);
+        if (rotY != 0f) Matrix.rotateM(localMatrix, 0, rotY, 0f, 1f, 0f);
+        if (rotZ != 0f) Matrix.rotateM(localMatrix, 0, rotZ, 0f, 0f, 1f);
+        if (rotX != 0f) Matrix.rotateM(localMatrix, 0, rotX, 1f, 0f, 0f);
+        Matrix.multiplyMM(out, 0, parent, 0, localMatrix, 0);
     }
 
     private boolean inRange(float wx, float wy) {
@@ -493,32 +536,36 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
     }
 
     private void drawTrees() {
-        // Iconic Los Santos Palm Trees!
+        // Iconic Los Santos Palm Trees with locked hierarchical fronds arching downward!
         for (int i = 0; i < engine.world.trees.size(); i++) {
             WorldMap.Tree t = engine.world.trees.get(i);
             if (!inRange(t.x, t.y)) continue;
             float trunkH = 74f + (i % 3) * 14f;
-            float lean = ((i % 2 == 0) ? 1f : -1f) * 3.5f;
+            float leanDeg = ((i % 2 == 0) ? 1f : -1f) * 5.5f;
 
-            // Segmented curved palm trunk
+            Matrix.setIdentityM(parentMatrix, 0);
+            Matrix.translateM(parentMatrix, 0, t.x, 0f, t.y);
+            Matrix.rotateM(parentMatrix, 0, leanDeg, 0f, 0f, 1f);
+
+            // Segmented trunk welded to ground base
             cylMesh.bind(shader);
-            drawMesh(cylMesh, t.x, trunkH * 0.25f, t.y, 0f, 9f, trunkH * 0.52f, 9f, 0xFF7C5A3B, 1f, 0f);
-            drawMesh(cylMesh, t.x + lean, trunkH * 0.72f, t.y + lean * 0.6f, 0f, 6.8f, trunkH * 0.55f, 6.8f, 0xFF8C6745, 1f, 0f);
+            drawPart(cylMesh, parentMatrix, 0f, trunkH * 0.28f, 0f, 0f, 0f, 0f, 9.2f, trunkH * 0.56f, 9.2f, 0xFF7C5A3B, 1f, 0f);
+            drawPart(cylMesh, parentMatrix, 0f, trunkH * 0.76f, 0f, 0f, 0f, 0f, 6.8f, trunkH * 0.50f, 6.8f, 0xFF8C6745, 1f, 0f);
 
-            // Radiating lush palm frond crown
-            float topX = t.x + lean * 1.4f;
-            float topZ = t.y + lean * 0.9f;
+            // Crown joint right at top of trunk
+            buildJoint(jointMatrix, parentMatrix, 0f, trunkH, 0f, 0f, i * 19f, 0f);
+            sphereMesh.bind(shader);
+            drawPart(sphereMesh, jointMatrix, 0f, 2f, 0f, 0f, 0f, 0f, 14f, 10f, 14f, 0xFF4F7935, 1f, 0f);
+
+            // 6 arched fronds strictly anchored at crown center
             boxMesh.bind(shader);
             for (int f = 0; f < 6; f++) {
-                float fDeg = f * 60f + (i * 19f);
-                float rad = (float) Math.toRadians(fDeg);
-                float fx = topX + (float) Math.cos(rad) * 18f;
-                float fz = topZ + (float) Math.sin(rad) * 18f;
+                float fDeg = f * 60f;
+                float tiltZ = (f % 2 == 0) ? -18f : -28f;
                 int frondCol = (f % 2 == 0) ? 0xFF3E8E3A : 0xFF2F6F2C;
-                drawMesh(boxMesh, fx, trunkH + 1f - (f % 2) * 3f, fz, -fDeg, 36f, 4f, 10f, frondCol, 1f, 0f);
+                buildJoint(frondMatrix, jointMatrix, 0f, 1f, 0f, 0f, fDeg, tiltZ);
+                drawPart(boxMesh, frondMatrix, 17f, 0f, 0f, 0f, 0f, 0f, 34f, 3.6f, 9.5f, frondCol, 1f, 0f);
             }
-            sphereMesh.bind(shader);
-            drawMesh(sphereMesh, topX, trunkH + 3f, topZ, 0f, 14f, 10f, 14f, 0xFF4F7935, 1f, 0f);
         }
     }
 
@@ -526,113 +573,116 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
         for (Vehicle v : engine.vehicles) {
             if (!inRange(v.x, v.y)) continue;
             float deg = (float) -Math.toDegrees(v.angle);
-            float baseY = 8f + v.zHeight;
+            float baseY = 7.5f + v.zHeight;
             float len = v.type.length, wid = v.type.width;
             int body = v.wrecked ? 0xFF3F3D3B : v.bodyColor;
-            float cos = (float) Math.cos(v.angle), sin = (float) Math.sin(v.angle);
-            float rx = -sin * (wid * 0.34f), rz = cos * (wid * 0.34f);
+            int darkTrim = 0xFF1F242B;
+            int glassCol = v.wrecked ? 0xFF27272A : 0xFF1A2636;
+            boolean isVan = (v.type == Vehicle.Type.VAN);
+            boolean isSport = (v.type == Vehicle.Type.COUPE || v.type == Vehicle.Type.HYPER);
 
-            // Crisp San Andreas ground contact shadow under vehicle
+            // Single authoritative vehicle parent transform: +X = forward, +Y = up, +Z = right side
+            Matrix.setIdentityM(parentMatrix, 0);
+            Matrix.translateM(parentMatrix, 0, v.x, 0f, v.y);
+            Matrix.rotateM(parentMatrix, 0, deg, 0f, 1f, 0f);
+
+            // Crisp ground contact shadow locked directly under the car
             planeMesh.bind(shader);
-            drawMesh(planeMesh, v.x + 4f, 1.35f, v.y + 4f, deg, len * 1.06f, 1f, wid * 1.12f, 0xFF1F1915, 1f, 0f);
+            drawPart(planeMesh, parentMatrix, 0f, 1.25f, 0f, 0f, 0f, 0f, len * 1.06f, 1f, wid * 1.14f, 0xFF1F1915, 1f, 0f);
 
-            // Glossy car paint specular highlight!
+            // Glossy car paint specular sheen
             GLES20.glUniform1f(shader.uSpecular, v.wrecked ? 0.05f : 0.90f);
 
             boxMesh.bind(shader);
-            // Lower chassis body
-            drawMesh(boxMesh, v.x, baseY + 6f, v.y, deg, len, 15f, wid, body, 1f, 0f);
-            // Front & rear chrome/dark bumpers
-            float fx = v.x + cos * (len * 0.50f), fz = v.y + sin * (len * 0.50f);
-            float bx = v.x - cos * (len * 0.50f), bz = v.y - sin * (len * 0.50f);
-            drawMesh(boxMesh, fx, baseY + 2f, fz, deg, 5f, 5f, wid * 1.02f, 0xFFD4D4D8, 1f, 0.1f);
-            drawMesh(boxMesh, bx, baseY + 2f, bz, deg, 5f, 5f, wid * 1.02f, 0xFFD4D4D8, 1f, 0.1f);
+            // Main lower chassis + side skirts
+            drawPart(boxMesh, parentMatrix, 0f, baseY + 5.5f, 0f, 0f, 0f, 0f, len, 13f, wid, body, 1f, 0f);
+            drawPart(boxMesh, parentMatrix, 0f, baseY + 0.5f, wid * 0.50f, 0f, 0f, 0f, len * 0.72f, 3f, 2f, darkTrim, 1f, 0f);
+            drawPart(boxMesh, parentMatrix, 0f, baseY + 0.5f, -wid * 0.50f, 0f, 0f, 0f, len * 0.72f, 3f, 2f, darkTrim, 1f, 0f);
 
-            // Cabin / Tinted Glass Greenhouse
-            float cabH = v.type == Vehicle.Type.VAN ? 21f : 14f;
-            float cabL = v.type == Vehicle.Type.VAN ? len * 0.72f : len * 0.48f;
-            drawMesh(boxMesh, v.x - cos * (v.type == Vehicle.Type.VAN ? 2f : 4f), baseY + 13.5f + cabH * 0.5f,
-                    v.y - sin * (v.type == Vehicle.Type.VAN ? 2f : 4f), deg, cabL, cabH, wid * 0.84f,
-                    v.wrecked ? 0xFF27272A : 0xFF1B2430, 1f, 0.12f);
-            // Painted roof panel
-            drawMesh(boxMesh, v.x - cos * (v.type == Vehicle.Type.VAN ? 2f : 4f), baseY + 14.5f + cabH,
-                    v.y - sin * (v.type == Vehicle.Type.VAN ? 2f : 4f), deg, cabL * 0.88f, 3.2f, wid * 0.80f,
+            // Chrome front & rear bumpers welded to exact nose and tail
+            drawPart(boxMesh, parentMatrix, len * 0.51f, baseY + 2.5f, 0f, 0f, 0f, 0f, 4.5f, 5f, wid * 1.03f, 0xFFD4D4D8, 1f, 0.1f);
+            drawPart(boxMesh, parentMatrix, -len * 0.51f, baseY + 2.5f, 0f, 0f, 0f, 0f, 4.5f, 5f, wid * 1.03f, 0xFFD4D4D8, 1f, 0.1f);
+
+            // Front radiator grille
+            drawPart(boxMesh, parentMatrix, len * 0.502f, baseY + 6.5f, 0f, 0f, 0f, 0f, 2f, 5f, wid * 0.44f, darkTrim, 1f, 0f);
+
+            // Cabin, sloped windshield & rear window locked strictly onto chassis roof
+            float cabH = isVan ? 20f : 13.5f;
+            float cabL = isVan ? len * 0.70f : len * 0.44f;
+            float cabX = isVan ? -len * 0.04f : -len * 0.06f;
+            // Interior cabin block
+            drawPart(boxMesh, parentMatrix, cabX, baseY + 12f + cabH * 0.5f, 0f, 0f, 0f, 0f, cabL, cabH, wid * 0.84f, glassCol, 1f, 0.14f);
+            // Sloped front windshield
+            if (!isVan) {
+                drawPart(boxMesh, parentMatrix, cabX + cabL * 0.50f + 3f, baseY + 12f + cabH * 0.45f, 0f,
+                        0f, 0f, 34f, 3.2f, cabH * 1.08f, wid * 0.82f, glassCol, 1f, 0.25f);
+                // Sloped rear glass
+                drawPart(boxMesh, parentMatrix, cabX - cabL * 0.50f - 3f, baseY + 12f + cabH * 0.45f, 0f,
+                        0f, 0f, -34f, 3.2f, cabH * 1.08f, wid * 0.82f, glassCol, 1f, 0.22f);
+            }
+            // Roof panel
+            drawPart(boxMesh, parentMatrix, cabX, baseY + 12.5f + cabH, 0f, 0f, 0f, 0f, cabL * 0.96f, 3.2f, wid * 0.82f,
                     v.wrecked ? 0xFF475569 : (v.isPolice ? 0xFFF8FAFC : body), 1f, 0f);
 
-            // Racing spoiler on Coupe / Hyper (Infernus / Cheetah vibe!)
-            if (v.type == Vehicle.Type.COUPE || v.type == Vehicle.Type.HYPER) {
-                float sx = v.x - cos * (len * 0.44f), sz = v.y - sin * (len * 0.44f);
-                drawMesh(boxMesh, sx, baseY + 20f, sz, deg, 9f, 3f, wid * 0.96f, v.accentColor, 1f, 0.15f);
-                drawMesh(boxMesh, sx + rx * 0.7f, baseY + 15.5f, sz + rz * 0.7f, deg, 5f, 8f, 3f, body, 1f, 0f);
-                drawMesh(boxMesh, sx - rx * 0.7f, baseY + 15.5f, sz - rz * 0.7f, deg, 5f, 8f, 3f, body, 1f, 0f);
+            // Hood stripe for sport/hyper
+            if (isSport) {
+                drawPart(boxMesh, parentMatrix, len * 0.30f, baseY + 12.3f, 0f, 0f, 0f, 0f, len * 0.32f, 1.5f, wid * 0.24f, v.accentColor, 1f, 0.15f);
+                // Rear racing spoiler anchored onto trunk
+                drawPart(boxMesh, parentMatrix, -len * 0.43f, baseY + 18.5f, 0f, 0f, 0f, 0f, 9f, 2.8f, wid * 0.96f, v.accentColor, 1f, 0.15f);
+                drawPart(boxMesh, parentMatrix, -len * 0.43f, baseY + 14.5f, wid * 0.28f, 0f, 0f, 0f, 4.5f, 8f, 3f, body, 1f, 0f);
+                drawPart(boxMesh, parentMatrix, -len * 0.43f, baseY + 14.5f, -wid * 0.28f, 0f, 0f, 0f, 4.5f, 8f, 3f, body, 1f, 0f);
             }
 
-            // Animated Swinging Driver's Door (GTA San Andreas hijack/exit!)
-            if (v.doorOpenAngle > 0.04f) {
-                float hingeX = v.x + sin * (wid * 0.50f) + cos * (len * 0.18f);
-                float hingeZ = v.y - cos * (wid * 0.50f) + sin * (len * 0.18f);
-                float doorLen = len * 0.30f;
-                float doorWorldAngle = v.angle - v.doorOpenAngle;
-                float doorDeg = (float) -Math.toDegrees(doorWorldAngle);
-                float dcx = hingeX - (float) Math.cos(doorWorldAngle) * (doorLen * 0.5f);
-                float dcz = hingeZ - (float) Math.sin(doorWorldAngle) * (doorLen * 0.5f);
-                drawMesh(boxMesh, dcx, baseY + 7f, dcz, doorDeg, doorLen, 13f, 3.5f, body, 1f, 0f);
-                drawMesh(boxMesh, dcx, baseY + 16f, dcz, doorDeg, doorLen * 0.85f, 7f, 2.5f, 0xFF1E293B, 1f, 0.1f);
+            // Side mirrors welded to front door edge
+            drawPart(boxMesh, parentMatrix, cabX + cabL * 0.46f, baseY + 14f, wid * 0.49f, 0f, 0f, 0f, 4f, 3.5f, 5f, body, 1f, 0f);
+            drawPart(boxMesh, parentMatrix, cabX + cabL * 0.46f, baseY + 14f, -wid * 0.49f, 0f, 0f, 0f, 4f, 3.5f, 5f, body, 1f, 0f);
+
+            // Animated Swinging Driver's Door — STRICTLY locked onto left-side hinge pin (-Z)
+            if (v.doorOpenAngle > 0.03f) {
+                float doorLen = len * 0.28f;
+                float swingDeg = (float) Math.toDegrees(v.doorOpenAngle); // swings outward toward -Z
+                buildJoint(jointMatrix, parentMatrix, cabX + cabL * 0.42f, baseY + 7f, -wid * 0.50f, 0f, -swingDeg, 0f);
+                drawPart(boxMesh, jointMatrix, -doorLen * 0.5f, 0f, 0f, 0f, 0f, 0f, doorLen, 12f, 3.2f, body, 1f, 0f);
+                drawPart(boxMesh, jointMatrix, -doorLen * 0.46f, 8.5f, 0f, 0f, 0f, 0f, doorLen * 0.84f, 6.5f, 2.2f, glassCol, 1f, 0.15f);
             }
 
             GLES20.glUniform1f(shader.uSpecular, 0.0f);
 
-            // Headlights & bright red brake lights
+            // Headlights & bright flaring brake lights
             if (!v.wrecked) {
-                drawMesh(boxMesh, fx + rx, baseY + 7.5f, fz + rz, deg, 4f, 5f, 9f, 0xFFFFF7CC, 1f, 1f);
-                drawMesh(boxMesh, fx - rx, baseY + 7.5f, fz - rz, deg, 4f, 5f, 9f, 0xFFFFF7CC, 1f, 1f);
+                drawPart(boxMesh, parentMatrix, len * 0.505f, baseY + 7f, wid * 0.34f, 0f, 0f, 0f, 3f, 4.5f, 8.5f, 0xFFFFF7CC, 1f, 1f);
+                drawPart(boxMesh, parentMatrix, len * 0.505f, baseY + 7f, -wid * 0.34f, 0f, 0f, 0f, 3f, 4.5f, 8.5f, 0xFFFFF7CC, 1f, 1f);
                 int tailCol = v.braking ? 0xFFFF2222 : 0xFFDC2626;
                 float tailGlow = v.braking ? 1.0f : 0.72f;
-                drawMesh(boxMesh, bx + rx, baseY + 7.5f, bz + rz, deg, 4f, 5f, 9f, tailCol, 1f, tailGlow);
-                drawMesh(boxMesh, bx - rx, baseY + 7.5f, bz - rz, deg, 4f, 5f, 9f, tailCol, 1f, tailGlow);
+                drawPart(boxMesh, parentMatrix, -len * 0.505f, baseY + 7f, wid * 0.34f, 0f, 0f, 0f, 3f, 4.5f, 8.5f, tailCol, 1f, tailGlow);
+                drawPart(boxMesh, parentMatrix, -len * 0.505f, baseY + 7f, -wid * 0.34f, 0f, 0f, 0f, 3f, 4.5f, 8.5f, tailCol, 1f, tailGlow);
             }
 
-            // Police flashing red/blue LSPD lightbar
+            // Police flashing red/blue LSPD lightbar locked to roof
             if (v.isPolice && !v.wrecked) {
                 boolean red = Math.sin(v.sirenPhase) > 0;
-                drawMesh(boxMesh, v.x + rx * 0.45f, baseY + 32f, v.y + rz * 0.45f, deg, 10f, 6f, 10f,
-                        red ? 0xFFEF4444 : 0xFF38BDF8, 1f, 1f);
-                drawMesh(boxMesh, v.x - rx * 0.45f, baseY + 32f, v.y - rz * 0.45f, deg, 10f, 6f, 10f,
-                        red ? 0xFF38BDF8 : 0xFFEF4444, 1f, 1f);
+                drawPart(boxMesh, parentMatrix, cabX, baseY + 15.5f + cabH, wid * 0.18f, 0f, 0f, 0f, 9f, 5.5f, 10f, red ? 0xFFEF4444 : 0xFF38BDF8, 1f, 1f);
+                drawPart(boxMesh, parentMatrix, cabX, baseY + 15.5f + cabH, -wid * 0.18f, 0f, 0f, 0f, 9f, 5.5f, 10f, red ? 0xFF38BDF8 : 0xFFEF4444, 1f, 1f);
             }
 
-            // 4 Wheels with steering angle on front axle & spinning rims
+            // 4 Properly Rolling & Steering Wheels strictly locked onto vehicle axles!
             cylMesh.bind(shader);
             for (int side = -1; side <= 1; side += 2) {
                 for (int axle = -1; axle <= 1; axle += 2) {
-                    float wx = v.x + cos * (len * 0.30f * axle) - sin * (wid * 0.50f * side);
-                    float wz = v.y + sin * (len * 0.30f * axle) + cos * (wid * 0.50f * side);
-                    float wheelDeg = deg + (axle > 0 ? (float) -Math.toDegrees(v.steerAngle) : 0f);
-                    Matrix.setIdentityM(modelMatrix, 0);
-                    Matrix.translateM(modelMatrix, 0, wx, baseY - 1f, wz);
-                    Matrix.rotateM(modelMatrix, 0, wheelDeg, 0f, 1f, 0f);
-                    Matrix.rotateM(modelMatrix, 0, v.wheelSpinDeg, 0f, 0f, 1f);
-                    Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f);
-                    Matrix.scaleM(modelMatrix, 0, 15f, 7.5f, 15f);
-                    Matrix.multiplyMM(mvpMatrix, 0, viewProjMatrix, 0, modelMatrix, 0);
-                    GLES20.glUniformMatrix4fv(shader.uModelMatrix, 1, false, modelMatrix, 0);
-                    GLES20.glUniformMatrix4fv(shader.uMVPMatrix, 1, false, mvpMatrix, 0);
-                    GLES20.glUniform4f(shader.uColor, 0.08f, 0.09f, 0.11f, 1f);
-                    GLES20.glUniform1f(shader.uEmissive, 0f);
-                    cylMesh.draw();
-
-                    // Chrome hubcap rim
-                    Matrix.scaleM(modelMatrix, 0, 0.55f, 1.15f, 0.55f);
-                    Matrix.multiplyMM(mvpMatrix, 0, viewProjMatrix, 0, modelMatrix, 0);
-                    GLES20.glUniformMatrix4fv(shader.uMVPMatrix, 1, false, mvpMatrix, 0);
-                    GLES20.glUniform4f(shader.uColor, 0.80f, 0.82f, 0.86f, 1f);
-                    cylMesh.draw();
+                    float steerDeg = (axle > 0) ? (float) -Math.toDegrees(v.steerAngle) : 0f;
+                    // Wheel hub joint: translate to axle, steer around Y, roll around Z (NOT before tilt!)
+                    buildJoint(jointMatrix, parentMatrix, len * 0.31f * axle, baseY - 0.5f, wid * 0.49f * side, 0f, steerDeg, -v.wheelSpinDeg);
+                    // Cylinder axis lies along Y -> rotate X by 90 so wheel axis lies along Z (axle width)
+                    drawPart(cylMesh, jointMatrix, 0f, 0f, 0f, 90f, 0f, 0f, 14.5f, 7.2f, 14.5f, 0xFF141619, 1f, 0f);
+                    // Centered chrome rim cap
+                    drawPart(cylMesh, jointMatrix, 0f, 0f, 0f, 90f, 0f, 0f, 8.2f, 8.0f, 8.2f, 0xFFD4D8DE, 1f, 0.12f);
                 }
             }
+
             if (v.missionTarget || v == engine.nearbyVehicle) {
                 ringMesh.bind(shader);
                 float p = 52f + (float) Math.sin(engine.worldTime * 6f) * 5f;
-                drawMesh(ringMesh, v.x, 2.2f, v.y, 0f, p, 1f, p,
+                drawPart(ringMesh, parentMatrix, 0f, 2.2f, 0f, 0f, 0f, 0f, p, 1f, p,
                         v.missionTarget ? 0xFFFFD166 : 0xFF67E8F9, 1f, 0.9f);
             }
         }
@@ -644,54 +694,90 @@ public class GLRenderer3D implements GLSurfaceView.Renderer {
                                     boolean hasHelmet, WeaponType weapon, boolean kneeling, boolean limping) {
         float deg = (float) -Math.toDegrees(angle);
         float drop = kneeling ? 10f * scale : 0f;
-        float bob = walking ? Math.abs((float) Math.sin(engine.worldTime * (limping ? 6f : 11f))) * (limping ? 6f : 3.5f) : 0f;
-        float stride = walking ? (float) Math.sin(engine.worldTime * (limping ? 6f : 11f)) * (limping ? 3.5f : 6f) : 0f;
-        float cos = (float) Math.cos(angle), sin = (float) Math.sin(angle);
-        float rx = -sin * 6.5f * scale, rz = cos * 6.5f * scale;
+        float freq = limping ? 6f : 11f;
+        float bob = walking ? Math.abs((float) Math.sin(engine.worldTime * freq)) * (limping ? 4.2f : 2.6f) * scale : 0f;
+        float swingDeg = walking ? (float) Math.sin(engine.worldTime * freq) * (limping ? 18f : 34f) : 0f;
+        boolean holdingGun = (weapon != null && weapon != WeaponType.FISTS && !weapon.melee);
 
-        boxMesh.bind(shader);
-        // Legs (left & right hitboxes)
-        drawMesh(boxMesh, x + rx + cos * stride, zHeight + (kneeling ? 5f : 9f) * scale, y + rz + sin * stride,
-                deg, 7f * scale, (kneeling ? 10f : 18f) * scale, 7f * scale, 0xFF1E293B, alpha, 0f);
-        drawMesh(boxMesh, x - rx - cos * stride, zHeight + (kneeling ? 7f : 9f) * scale, y - rz - sin * stride,
-                deg, 7f * scale, (kneeling ? 14f : 18f) * scale, 7f * scale, 0xFF1E293B, alpha, 0f);
+        // Single authoritative character parent transform: +X = forward, +Y = up, +Z = right side
+        Matrix.setIdentityM(parentMatrix, 0);
+        Matrix.translateM(parentMatrix, 0, x, zHeight, y);
+        Matrix.rotateM(parentMatrix, 0, deg, 0f, 1f, 0f);
 
-        // Torso
-        drawMesh(boxMesh, x, zHeight + (26f + bob) * scale - drop, y,
-                deg, 16f * scale, 22f * scale, 18f * scale, cloakColor, alpha, alphaMode ? 0.5f : 0.08f);
-        drawMesh(boxMesh, x, zHeight + (34f + bob) * scale - drop, y,
-                deg, 17f * scale, 4f * scale, 19f * scale, trimColor, alpha, 0.45f);
-
-        // Arms (distinct hitbox silhouettes!)
-        float armY = zHeight + (29f + bob) * scale - drop;
-        drawMesh(boxMesh, x + rx * 1.65f, armY, y + rz * 1.65f,
-                deg, 6f * scale, 15f * scale, 6f * scale, cloakColor, alpha, 0f);
-        drawMesh(boxMesh, x - rx * 1.65f, armY, y - rz * 1.65f,
-                deg, 6f * scale, 15f * scale, 6f * scale, cloakColor, alpha, 0f);
-
-        // Equipped 3D Weapon in right hand (disappears when disarmed!)
-        if (weapon != null && weapon != WeaponType.FISTS) {
-            float wx = x + rx * 1.6f + cos * 14f * scale;
-            float wz = y + rz * 1.6f + sin * 14f * scale;
-            float wlen = weapon == WeaponType.SNIPER ? 34f : (weapon == WeaponType.ASSAULT ? 24f : (weapon == WeaponType.LAUNCHER ? 28f : (weapon == WeaponType.BAT ? 26f : 14f)));
-            drawMesh(boxMesh, wx, armY + 2f * scale, wz, deg, wlen * scale, 5f * scale, 5f * scale, weapon.color, alpha, 0.45f);
+        // Contact shadow under feet
+        if (!alphaMode) {
+            planeMesh.bind(shader);
+            drawPart(planeMesh, parentMatrix, 0f, 1.3f, 0f, 0f, 0f, 0f, 24f * scale, 1f, 24f * scale, 0xFF201A16, 1f, 0f);
         }
 
-        // Head
+        float hipY = 18.5f * scale - drop + bob;
+        boxMesh.bind(shader);
+
+        // LEFT LEG (hip-pivoted so it never detaches!)
+        buildJoint(jointMatrix, parentMatrix, 0f, hipY, -4.8f * scale, 0f, 0f, kneeling ? -45f : swingDeg);
+        drawPart(boxMesh, jointMatrix, 0f, -8.5f * scale, 0f, 0f, 0f, 0f, 6.8f * scale, 17f * scale, 6.8f * scale, 0xFF1F2937, alpha, 0f);
+        drawPart(boxMesh, jointMatrix, 1.5f * scale, -17f * scale, 0f, 0f, 0f, 0f, 9.2f * scale, 3.6f * scale, 7.2f * scale, 0xFFE5E7EB, alpha, 0f);
+
+        // RIGHT LEG (hip-pivoted opposite phase)
+        buildJoint(jointMatrix, parentMatrix, 0f, hipY, 4.8f * scale, 0f, 0f, kneeling ? 25f : -swingDeg);
+        drawPart(boxMesh, jointMatrix, 0f, -8.5f * scale, 0f, 0f, 0f, 0f, 6.8f * scale, 17f * scale, 6.8f * scale, 0xFF1F2937, alpha, 0f);
+        drawPart(boxMesh, jointMatrix, 1.5f * scale, -17f * scale, 0f, 0f, 0f, 0f, 9.2f * scale, 3.6f * scale, 7.2f * scale, 0xFFE5E7EB, alpha, 0f);
+
+        // Torso / Jacket / Belt strictly centered above hips
+        float torsoCenterY = hipY + 10.5f * scale;
+        drawPart(boxMesh, parentMatrix, 0f, torsoCenterY, 0f, 0f, 0f, 0f, 12.5f * scale, 21f * scale, 17.5f * scale, cloakColor, alpha, alphaMode ? 0.5f : 0.05f);
+        drawPart(boxMesh, parentMatrix, 0f, hipY + 2f * scale, 0f, 0f, 0f, 0f, 13.2f * scale, 3.4f * scale, 18.2f * scale, 0xFF111827, alpha, 0f);
+        drawPart(boxMesh, parentMatrix, 0f, hipY + 19.5f * scale, 0f, 0f, 0f, 0f, 13.4f * scale, 3.2f * scale, 18.6f * scale, trimColor, alpha, 0.25f);
+
+        // LEFT ARM (shoulder-pivoted)
+        float shoulderY = hipY + 18.5f * scale;
+        buildJoint(jointMatrix, parentMatrix, 0f, shoulderY, -11.4f * scale, 0f, 0f, -swingDeg * 0.85f);
+        drawPart(boxMesh, jointMatrix, 0f, -7.2f * scale, 0f, 0f, 0f, 0f, 5.8f * scale, 14.5f * scale, 5.8f * scale, cloakColor, alpha, 0f);
+        drawPart(boxMesh, jointMatrix, 0f, -15.5f * scale, 0f, 0f, 0f, 0f, 5.2f * scale, 4.2f * scale, 5.2f * scale, 0xFFF1C27D, alpha, 0f);
+
+        // RIGHT ARM (raises forward smoothly when aiming/holding a gun!)
+        float rightArmPitch = holdingGun ? 82f : swingDeg * 0.85f;
+        buildJoint(jointMatrix, parentMatrix, 0f, shoulderY, 11.4f * scale, 0f, 0f, rightArmPitch);
+        drawPart(boxMesh, jointMatrix, 0f, -7.2f * scale, 0f, 0f, 0f, 0f, 5.8f * scale, 14.5f * scale, 5.8f * scale, cloakColor, alpha, 0f);
+        drawPart(boxMesh, jointMatrix, 0f, -15.5f * scale, 0f, 0f, 0f, 0f, 5.2f * scale, 4.2f * scale, 5.2f * scale, 0xFFF1C27D, alpha, 0f);
+
+        // Detailed 3D Weapon welded directly into right hand joint!
+        if (weapon != null && weapon != WeaponType.FISTS) {
+            if (weapon.melee) {
+                // Baseball bat pointing forward-up from right hand
+                drawPart(boxMesh, jointMatrix, 0f, -25f * scale, 0f, 0f, 0f, 0f, 3.8f * scale, 22f * scale, 3.8f * scale, weapon.color, alpha, 0.25f);
+            } else {
+                float barrelLen = weapon == WeaponType.SNIPER ? 26f : (weapon == WeaponType.ASSAULT ? 20f : (weapon == WeaponType.LAUNCHER ? 24f : 12f));
+                float thick = weapon == WeaponType.LAUNCHER ? 6.2f : 3.6f;
+                // Receiver/barrel extending straight forward along arm aim
+                drawPart(boxMesh, jointMatrix, 4f * scale, -18f * scale - (barrelLen * 0.42f) * scale, 0f, 0f, 0f, 0f,
+                        thick * scale, barrelLen * scale, thick * scale, weapon.color, alpha, 0.35f);
+                // Grip
+                drawPart(boxMesh, jointMatrix, -1f * scale, -16f * scale, 0f, 0f, 0f, 0f,
+                        5f * scale, 4f * scale, 3.2f * scale, 0xFF1F2937, alpha, 0f);
+            }
+        }
+
+        // NECK & HEAD locked strictly above shoulders
         sphereMesh.bind(shader);
-        float headY = zHeight + (45f + bob) * scale - drop;
-        drawMesh(sphereMesh, x, headY, y, deg, 15f * scale, 15f * scale, 15f * scale, 0xFFF1C27D, alpha, 0f);
-        drawMesh(sphereMesh, x - cos * 1.8f, headY + 3f * scale, y - sin * 1.8f, deg, 15.8f * scale, 11f * scale, 15.8f * scale, hairColor, alpha, 0f);
+        float headY = hipY + 27.5f * scale;
+        drawPart(sphereMesh, parentMatrix, 0f, headY, 0f, 0f, 0f, 0f, 14f * scale, 14.5f * scale, 14f * scale, 0xFFF1C27D, alpha, 0f);
+        // Hair / Cap
+        drawPart(sphereMesh, parentMatrix, -1.2f * scale, headY + 2.8f * scale, 0f, 0f, 0f, 0f, 14.8f * scale, 10.5f * scale, 14.8f * scale, hairColor, alpha, 0f);
+        // Classic SA dark sunglasses strip across front face (+X)
+        boxMesh.bind(shader);
+        drawPart(boxMesh, parentMatrix, 6.2f * scale, headY + 0.5f * scale, 0f, 0f, 0f, 0f, 2.2f * scale, 3.2f * scale, 10.8f * scale, 0xFF0F172A, alpha, 0.1f);
 
         // Protective 3D Helmet dome (absorbs headshots!)
         if (hasHelmet) {
-            drawMesh(sphereMesh, x, headY + 4.5f * scale, y, deg, 17.5f * scale, 12.5f * scale, 17.5f * scale, 0xFF94A3B8, alpha, 0.25f);
+            sphereMesh.bind(shader);
+            drawPart(sphereMesh, parentMatrix, 0f, headY + 4.2f * scale, 0f, 0f, 0f, 0f, 16.8f * scale, 12.2f * scale, 16.8f * scale, 0xFF94A3B8, alpha, 0.2f);
         }
 
         // Boss golden crown
         if (boss) {
             coneMesh.bind(shader);
-            drawMesh(coneMesh, x, headY + 15f * scale, y, engine.worldTime * 45f, 16f * scale, 18f * scale, 16f * scale, 0xFFFFD166, alpha, 0.9f);
+            drawPart(coneMesh, parentMatrix, 0f, headY + 14.5f * scale, 0f, 0f, engine.worldTime * 45f, 0f, 15f * scale, 16f * scale, 15f * scale, 0xFFFFD166, alpha, 0.9f);
         }
     }
 
